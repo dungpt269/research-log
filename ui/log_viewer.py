@@ -471,7 +471,10 @@ class LogViewer(QWidget):
             self._show_grouped_entry_detail(grouped_entry)
     
     def _extract_json_from_text(self, text: str) -> str:
-        """Trích xuất JSON từ text (tìm sau [BODY REQUEST]: hoặc [BODY RESPONSE]:)"""
+        """
+        Trích xuất JSON từ text (tìm sau [BODY REQUEST]: hoặc [BODY RESPONSE]:).
+        Giữ nguyên format gốc của JSON để không làm mất khoảng trắng hoặc format khác.
+        """
         import json
         import re
         
@@ -484,11 +487,11 @@ class LogViewer(QWidget):
             json_match = re.search(r'(\{.*\}|\[.*\])', body_content, re.DOTALL)
             if json_match:
                 json_str = json_match.group(1)
-                # Validate và format JSON
+                # Validate JSON (chỉ để kiểm tra hợp lệ, không format lại)
                 try:
-                    json_obj = json.loads(json_str)
-                    # Format JSON đẹp
-                    return json.dumps(json_obj, indent=2, ensure_ascii=False)
+                    json.loads(json_str)  # Chỉ validate, không lưu kết quả
+                    # Trả về JSON gốc, giữ nguyên format
+                    return json_str.strip()
                 except json.JSONDecodeError:
                     # Nếu không parse được, trả về nguyên bản
                     return json_str.strip()
@@ -501,8 +504,9 @@ class LogViewer(QWidget):
         if json_match:
             json_str = json_match.group(1)
             try:
-                json_obj = json.loads(json_str)
-                return json.dumps(json_obj, indent=2, ensure_ascii=False)
+                json.loads(json_str)  # Chỉ validate, không format lại
+                # Trả về JSON gốc, giữ nguyên format
+                return json_str.strip()
             except json.JSONDecodeError:
                 return json_str.strip()
         

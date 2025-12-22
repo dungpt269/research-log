@@ -195,68 +195,57 @@ class LogFilter:
             else:
                 result_indices &= user_id_filtered_indices
         
-        # ========== TÌM KIẾM TỪ KHÓA (AND) ==========
-        # Tìm entries chứa keyword trong message
-        if self.keyword_search:
-            has_filter = True
-            keyword_indices = self.indexer.get_entries_by_keyword(self.keyword_search)
-            if result_indices is None:
-                result_indices = keyword_indices
-            else:
-                result_indices &= keyword_indices
+        # ========== TÌM KIẾM: REQUEST, RESPONSE, KEYWORD (OR) ==========
+        # Logic: Request search, Response search, Keyword search là OR với nhau
+        # Kết hợp với các filter AND ở trên: (AND filters) AND (OR filters)
+        search_or_indices = None
+        has_search_filter = False
         
-        # ========== TÌM KIẾM TRONG REQUEST/RESPONSE (AND) ==========
-        # Logic: Tất cả điều kiện là AND
-        # - Nếu có cả request_search và response_search: tìm REQUEST-ID thỏa CẢ HAI điều kiện (AND)
-        # - Nếu chỉ có một trong hai: tìm REQUEST-ID thỏa điều kiện đó, rồi lấy TẤT CẢ entries cùng REQUEST-ID
-        if self.request_search and self.response_search:
-            # Cả hai điều kiện: tìm REQUEST-ID thỏa CẢ HAI (AND logic)
-            has_filter = True
+        # Tìm kiếm trong Request
+        if self.request_search:
+            has_search_filter = True
             request_request_ids = self._get_request_ids_by_request_search(self.request_search)
-            response_request_ids = self._get_request_ids_by_response_search(self.response_search)
-            # Intersection: REQUEST-ID phải thỏa CẢ HAI điều kiện
-            matching_request_ids = request_request_ids & response_request_ids
-            # Lấy tất cả entries của các REQUEST-IDs này
-            combined_indices = set()
+            request_indices = set()
             for idx, entry in enumerate(self.indexer.entries):
-                if entry.request_id and entry.request_id in matching_request_ids:
-                    combined_indices.add(idx)
+                if entry.request_id and entry.request_id in request_request_ids:
+                    request_indices.add(idx)
             
-            if result_indices is None:
-                result_indices = combined_indices
+            if search_or_indices is None:
+                search_or_indices = request_indices
             else:
-                result_indices &= combined_indices
-        else:
-            # Chỉ có một trong hai: vẫn lấy TẤT CẢ entries cùng REQUEST-ID để nhất quán
-            if self.request_search:
-                has_filter = True
-                # Tìm các REQUEST-IDs có chứa text trong request/payload
-                request_request_ids = self._get_request_ids_by_request_search(self.request_search)
-                # Lấy TẤT CẢ entries cùng REQUEST-ID (không chỉ REQUEST/PAYLOAD)
-                request_indices = set()
-                for idx, entry in enumerate(self.indexer.entries):
-                    if entry.request_id and entry.request_id in request_request_ids:
-                        request_indices.add(idx)
-                
-                if result_indices is None:
-                    result_indices = request_indices
-                else:
-                    result_indices &= request_indices
+                search_or_indices |= request_indices  # OR logic
+        
+        # Tìm kiếm trong Response
+        if self.response_search:
+            has_search_filter = True
+            response_request_ids = self._get_request_ids_by_response_search(self.response_search)
+            response_indices = set()
+            for idx, entry in enumerate(self.indexer.entries):
+                if entry.request_id and entry.request_id in response_request_ids:
+                    response_indices.add(idx)
             
-            if self.response_search:
-                has_filter = True
-                # Tìm các REQUEST-IDs có chứa text trong response
-                response_request_ids = self._get_request_ids_by_response_search(self.response_search)
-                # Lấy TẤT CẢ entries cùng REQUEST-ID (không chỉ RESPONSE)
-                response_indices = set()
-                for idx, entry in enumerate(self.indexer.entries):
-                    if entry.request_id and entry.request_id in response_request_ids:
-                        response_indices.add(idx)
-                
-                if result_indices is None:
-                    result_indices = response_indices
-                else:
-                    result_indices &= response_indices
+            if search_or_indices is None:
+                search_or_indices = response_indices
+            else:
+                search_or_indices |= response_indices  # OR logic
+        
+        # Tìm kiếm từ khóa
+        if self.keyword_search:
+            has_search_filter = True
+            keyword_indices = self.indexer.get_entries_by_keyword(self.keyword_search)
+            
+            if search_or_indices is None:
+                search_or_indices = keyword_indices
+            else:
+                search_or_indices |= keyword_indices  # OR logic
+        
+        # Kết hợp OR filters với AND filters
+        if has_search_filter and search_or_indices is not None:
+            has_filter = True
+            if result_indices is None:
+                result_indices = search_or_indices
+            else:
+                result_indices &= search_or_indices  # AND với các filter khác
         
         # Nếu không có filter nào được áp dụng, trả về tất cả
         if not has_filter or result_indices is None:
@@ -298,20 +287,68 @@ class LogFilter:
         return result
     
     def _get_request_ids_by_response_search(self, search_text: str) -> Set[str]:
-        """Lấy các REQUEST-IDs có chứa search_text trong response"""
+        """
+        Lấy các REQUEST-IDs có chứa search_text trong response.
+        
+        Logic:
+        1. Chỉ tìm trong các REQUEST-ID có ít nhất một entry là RESPONSE (đảm bảo đây là response, không phải request)
+        2. Tìm kiếm trong tất cả entries cùng REQUEST-ID (vì response body có thể nằm ở bất kỳ entry nào)
+        3. Normalize khoảng trắng khi so sánh để tìm được text dù có format khác nhau
+        """
         result = set()
         search_lower = search_text.lower()
         
+        # Normalize search text: loại bỏ khoảng trắng thừa để tìm được dù format khác nhau
+        # Ví dụ: "examinationLotId": 62234 vs "examinationLotId":62234
+        import re
+        search_normalized = re.sub(r'\s+', ' ', search_lower.strip())
+        
+        # Nhóm entries theo REQUEST-ID và kiểm tra xem REQUEST-ID có entry RESPONSE không
+        request_id_to_entries = {}
+        request_id_has_response = {}  # REQUEST-ID -> có entry RESPONSE không
+        
         for entry in self.indexer.entries:
-            if entry.log_type == 'RESPONSE' and entry.request_id:
+            if entry.request_id:
+                if entry.request_id not in request_id_to_entries:
+                    request_id_to_entries[entry.request_id] = []
+                    request_id_has_response[entry.request_id] = False
+                request_id_to_entries[entry.request_id].append(entry)
+                # Đánh dấu nếu có entry RESPONSE
+                if entry.log_type == 'RESPONSE' or entry.status is not None:
+                    request_id_has_response[entry.request_id] = True
+        
+        # Chỉ tìm trong các REQUEST-ID có entry RESPONSE
+        for request_id, entries in request_id_to_entries.items():
+            # Bỏ qua nếu REQUEST-ID không có entry RESPONSE
+            if not request_id_has_response.get(request_id, False):
+                continue
+            
+            # Tìm kiếm trong tất cả entries cùng REQUEST-ID
+            for entry in entries:
                 search_content = ""
                 if entry.raw_line:
                     search_content = entry.raw_line.lower()
                 elif entry.message:
                     search_content = entry.message.lower()
                 
-                if search_content and search_lower in search_content:
-                    result.add(entry.request_id)
+                if not search_content:
+                    continue
+                
+                # Normalize content: loại bỏ khoảng trắng thừa
+                content_normalized = re.sub(r'\s+', ' ', search_content)
+                
+                # Tìm kiếm với cả original và normalized
+                if search_lower in search_content or search_normalized in content_normalized:
+                    result.add(request_id)
+                    logger.debug(f"Found match for REQUEST-ID: {request_id[:8]}... (log_type: {entry.log_type}, has_status: {entry.status is not None})")
+                    break  # Đã tìm thấy, không cần tìm tiếp trong REQUEST-ID này
+        
+        logger.debug(f"_get_request_ids_by_response_search: Found {len(result)} REQUEST-IDs matching '{search_text}'")
+        if len(result) == 0:
+            logger.debug(f"No matches found. Search text: '{search_text}'")
+            # Debug: kiểm tra xem có bao nhiêu REQUEST-ID có entry RESPONSE
+            response_count = sum(1 for has_resp in request_id_has_response.values() if has_resp)
+            logger.debug(f"Total REQUEST-IDs with RESPONSE entries: {response_count}")
         
         return result
     

@@ -4,9 +4,9 @@ Bảng điều khiển lọc
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QCheckBox, QDateTimeEdit, QLineEdit, QPushButton,
                              QGroupBox, QComboBox, QScrollArea, QListWidget, QListWidgetItem,
-                             QMenu)
+                             QMenu, QSizePolicy)
 from PyQt6.QtCore import Qt, QDateTime, pyqtSignal, QTimer
-from PyQt6.QtGui import QFont, QPalette, QColor
+from PyQt6.QtGui import QFont, QPalette, QColor, QFontMetrics
 from typing import List, Optional
 from datetime import datetime
 
@@ -71,8 +71,21 @@ class FilterPanel(QWidget):
         title.setStyleSheet(f"color: {light_text}; padding: 5px 0px;")
         scroll_layout.addWidget(title)
         
+        # AND filters label
+        and_label = QLabel("📋 Bộ Lọc (Điều Kiện AND)")
+        and_label_font = QFont()
+        and_label_font.setBold(True)
+        and_label_font.setPointSize(11)
+        and_label.setFont(and_label_font)
+        and_label.setStyleSheet(f"color: #e0a040; padding: 5px 0px; background-color: {dark_bg};")
+        scroll_layout.addWidget(and_label)
+        
+        and_info_label = QLabel("Các điều kiện lọc dưới đây được kết hợp bằng AND (và)")
+        and_info_label.setStyleSheet(f"color: #aaaaaa; font-size: 9pt; padding: 0px 0px 10px 0px; font-style: italic;")
+        scroll_layout.addWidget(and_info_label)
+        
         # Level filter
-        level_group = QGroupBox("Mức độ log (Level)")
+        level_group = QGroupBox("Mức độ log (Level) (AND)")
         level_group.setStyleSheet(f"""
             QGroupBox {{
                 font-weight: bold;
@@ -125,56 +138,80 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(level_group)
         
         # Time range filter
-        time_group = QGroupBox("Khoảng thời gian (Time Range)")
+        time_group = QGroupBox("Khoảng thời gian (Time Range) (AND)")
         time_group.setStyleSheet(level_group.styleSheet())
         time_layout = QVBoxLayout()
+        time_layout.setSpacing(6)
+        time_layout.setContentsMargins(0, 5, 5, 5)  # Căn sát lề trái (margin trái = 0)
         
         # Start time
         start_layout = QHBoxLayout()
+        start_layout.setSpacing(0)  # Không có spacing để sát với box chọn ngày
+        start_layout.setContentsMargins(0, 0, 0, 0)
         start_label = QLabel("Bắt đầu:")
-        start_label.setStyleSheet(f"color: {light_text};")
-        start_layout.addWidget(start_label)
+        start_label.setStyleSheet(f"color: {light_text}; padding: 0px; margin: 0px;")
+        start_label.setFixedWidth(50)  # Giảm width
+        start_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)  # Căn trái
+        start_layout.addWidget(start_label, 0, Qt.AlignmentFlag.AlignLeft)  # Căn sát lề trái
         self.start_time_edit = QDateTimeEdit()
         self.start_time_edit.setCalendarPopup(True)
         self.start_time_edit.setDateTime(QDateTime.currentDateTime().addDays(-1))
         self.start_time_edit.dateTimeChanged.connect(self._on_filter_changed)
+        self.start_time_edit.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.start_time_edit.setContentsMargins(0, 0, 0, 0)  # Loại bỏ margins
         self.start_time_edit.setStyleSheet(f"""
             QDateTimeEdit {{
-                padding: 5px;
+                padding: 3px;
                 color: {light_text};
                 background-color: #3a3a3a;
                 border: 1px solid {border_color};
                 border-radius: 3px;
+                min-width: 120px;
+                max-width: 180px;
+                margin: 0px;
             }}
             QDateTimeEdit:focus {{
                 border: 2px solid #4a90e2;
             }}
         """)
-        start_layout.addWidget(self.start_time_edit)
+        start_layout.addSpacing(4)  # Thêm spacing nhỏ giữa label và box
+        start_layout.addWidget(self.start_time_edit, 0, Qt.AlignmentFlag.AlignLeft)  # Căn trái, không stretch
+        start_layout.addStretch()  # Thêm stretch ở cuối để đẩy mọi thứ sang trái
         time_layout.addLayout(start_layout)
         
         # End time
         end_layout = QHBoxLayout()
+        end_layout.setSpacing(0)  # Không có spacing để sát với box chọn ngày
+        end_layout.setContentsMargins(0, 0, 0, 0)
         end_label = QLabel("Kết thúc:")
-        end_label.setStyleSheet(f"color: {light_text};")
-        end_layout.addWidget(end_label)
+        end_label.setStyleSheet(f"color: {light_text}; padding: 0px; margin: 0px;")
+        end_label.setFixedWidth(50)  # Giảm width
+        end_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)  # Căn trái
+        end_layout.addWidget(end_label, 0, Qt.AlignmentFlag.AlignLeft)  # Căn sát lề trái
         self.end_time_edit = QDateTimeEdit()
         self.end_time_edit.setCalendarPopup(True)
         self.end_time_edit.setDateTime(QDateTime.currentDateTime())
         self.end_time_edit.dateTimeChanged.connect(self._on_filter_changed)
+        self.end_time_edit.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.end_time_edit.setContentsMargins(0, 0, 0, 0)  # Loại bỏ margins
         self.end_time_edit.setStyleSheet(f"""
             QDateTimeEdit {{
-                padding: 5px;
+                padding: 3px;
                 color: {light_text};
                 background-color: #3a3a3a;
                 border: 1px solid {border_color};
                 border-radius: 3px;
+                min-width: 120px;
+                max-width: 180px;
+                margin: 0px;
             }}
             QDateTimeEdit:focus {{
                 border: 2px solid #4a90e2;
             }}
         """)
-        end_layout.addWidget(self.end_time_edit)
+        end_layout.addSpacing(4)  # Thêm spacing nhỏ giữa label và box
+        end_layout.addWidget(self.end_time_edit, 0, Qt.AlignmentFlag.AlignLeft)  # Căn trái, không stretch
+        end_layout.addStretch()  # Thêm stretch ở cuối để đẩy mọi thứ sang trái
         time_layout.addLayout(end_layout)
         
         # Enable/Disable time filter
@@ -203,7 +240,7 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(time_group)
         
         # Class filter
-        class_group = QGroupBox("Tên class (Class Name)")
+        class_group = QGroupBox("Tên class (Class Name) (AND)")
         class_group.setStyleSheet(level_group.styleSheet())
         class_layout = QVBoxLayout()
         
@@ -253,7 +290,7 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(class_group)
         
         # Request ID filter
-        request_id_group = QGroupBox("REQUEST-ID")
+        request_id_group = QGroupBox("REQUEST-ID (AND)")
         request_id_group.setStyleSheet(class_group.styleSheet())
         request_id_layout = QVBoxLayout()
         
@@ -268,7 +305,7 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(request_id_group)
         
         # Method filter (Multiple Select with Popup)
-        method_group = QGroupBox("HTTP Method")
+        method_group = QGroupBox("HTTP Method (AND)")
         method_group.setStyleSheet(class_group.styleSheet())
         method_layout = QVBoxLayout()
         
@@ -299,7 +336,7 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(method_group)
         
         # User ID filter
-        user_id_group = QGroupBox("User ID")
+        user_id_group = QGroupBox("User ID (AND)")
         user_id_group.setStyleSheet(class_group.styleSheet())
         user_id_layout = QVBoxLayout()
         
@@ -314,7 +351,7 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(user_id_group)
         
         # Path filter
-        path_group = QGroupBox("API Path")
+        path_group = QGroupBox("API Path (AND)")
         path_group.setStyleSheet(class_group.styleSheet())
         path_layout = QVBoxLayout()
         
@@ -328,9 +365,43 @@ class FilterPanel(QWidget):
         path_group.setLayout(path_layout)
         scroll_layout.addWidget(path_group)
         
+        # Separator label cho OR filters
+        or_separator = QLabel("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        or_separator.setStyleSheet(f"color: #888888; font-size: 9pt; padding: 5px 0px;")
+        scroll_layout.addWidget(or_separator)
+        
+        or_label = QLabel("🔍 Tìm Kiếm (Điều Kiện OR)")
+        or_label_font = QFont()
+        or_label_font.setBold(True)
+        or_label_font.setPointSize(11)
+        or_label.setFont(or_label_font)
+        or_label.setStyleSheet(f"color: #4a90e2; padding: 5px 0px; background-color: {dark_bg};")
+        scroll_layout.addWidget(or_label)
+        
+        or_info_label = QLabel("Các điều kiện tìm kiếm dưới đây được kết hợp bằng OR (hoặc)")
+        or_info_label.setStyleSheet(f"color: #aaaaaa; font-size: 9pt; padding: 0px 0px 10px 0px; font-style: italic;")
+        scroll_layout.addWidget(or_info_label)
+        
         # Request search
-        request_group = QGroupBox("Tìm trong Request")
-        request_group.setStyleSheet(class_group.styleSheet())
+        request_group = QGroupBox("Tìm trong Request (OR)")
+        request_group.setStyleSheet(f"""
+            QGroupBox {{
+                font-weight: bold;
+                font-size: 11pt;
+                border: 2px solid #4a90e2;
+                border-radius: 5px;
+                margin-top: 10px;
+                padding-top: 10px;
+                color: {light_text};
+                background-color: {dark_bg};
+            }}
+            QGroupBox::title {{
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px;
+                color: #4a90e2;
+            }}
+        """)
         request_layout = QVBoxLayout()
         
         self.request_input = QLineEdit()
@@ -344,8 +415,8 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(request_group)
         
         # Response search
-        response_group = QGroupBox("Tìm trong Response")
-        response_group.setStyleSheet(class_group.styleSheet())
+        response_group = QGroupBox("Tìm trong Response (OR)")
+        response_group.setStyleSheet(request_group.styleSheet())
         response_layout = QVBoxLayout()
         
         self.response_input = QLineEdit()
@@ -359,8 +430,8 @@ class FilterPanel(QWidget):
         scroll_layout.addWidget(response_group)
         
         # Keyword search
-        keyword_group = QGroupBox("Tìm Kiếm Từ Khóa")
-        keyword_group.setStyleSheet(class_group.styleSheet())
+        keyword_group = QGroupBox("Tìm Kiếm Từ Khóa (OR)")
+        keyword_group.setStyleSheet(request_group.styleSheet())
         keyword_layout = QVBoxLayout()
         
         self.keyword_input = QLineEdit()
@@ -407,6 +478,73 @@ class FilterPanel(QWidget):
         
         # Set scroll widget
         scroll.setWidget(scroll_widget)
+        
+        # Tính toán và set minimum width dựa trên text dài nhất
+        self._set_minimum_width()
+    
+    def _set_minimum_width(self):
+        """Tính toán và set minimum width dựa trên text dài nhất trong filter panel"""
+        # Danh sách tất cả các text cần kiểm tra
+        texts = [
+            "Bộ Lọc",
+            "📋 Bộ Lọc (Điều Kiện AND)",
+            "Các điều kiện lọc dưới đây được kết hợp bằng AND (và)",
+            "Mức độ log (Level) (AND)",
+            "Khoảng thời gian (Time Range) (AND)",
+            "Bắt đầu:",
+            "Kết thúc:",
+            "Bật lọc thời gian",
+            "Tên class (Class Name) (AND)",
+            "Nhập tên class hoặc pattern...",
+            "Sử dụng Regex",
+            "REQUEST-ID (AND)",
+            "Nhập REQUEST-ID hoặc pattern...",
+            "HTTP Method (AND)",
+            "Chọn Methods...",
+            "User ID (AND)",
+            "Nhập User ID hoặc pattern...",
+            "API Path (AND)",
+            "Nhập path hoặc pattern...",
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+            "🔍 Tìm Kiếm (Điều Kiện OR)",
+            "Các điều kiện tìm kiếm dưới đây được kết hợp bằng OR (hoặc)",
+            "Tìm trong Request (OR)",
+            "Tìm trong Response (OR)",
+            "Tìm Kiếm Từ Khóa (OR)",
+            "Xóa Bộ Lọc",
+            "yyyy-MM-dd HH:mm:ss",  # Format của datetime
+        ]
+        
+        # Sử dụng font mặc định hoặc font của title để tính toán
+        font = QFont()
+        font.setPointSize(11)  # Font size của group box
+        font.setBold(True)
+        metrics = QFontMetrics(font)
+        
+        max_width = 0
+        for text in texts:
+            width = metrics.horizontalAdvance(text)
+            if width > max_width:
+                max_width = width
+        
+        # Thêm padding và margins (giảm để có chiều rộng tối thiểu nhỏ hơn)
+        # scroll_layout margins: 10px mỗi bên = 20px
+        # group box padding và border: ~10px
+        # Thêm một chút buffer: ~20px
+        total_padding = 20 + 10 + 20
+        
+        min_width = max_width + total_padding
+        # Giảm chiều rộng tối thiểu xuống 2/3
+        min_width = int(min_width * 2 / 3)
+        
+        # Set minimum width cho filter panel (cho phép resize lớn hơn)
+        self.setMinimumWidth(min_width)
+        
+        # Cho phép resize bằng cách set size policy
+        size_policy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+        size_policy.setHorizontalStretch(0)
+        size_policy.setVerticalStretch(0)
+        self.setSizePolicy(size_policy)
     
     def set_filter(self, log_filter: LogFilter):
         """Thiết lập log filter"""
