@@ -1,6 +1,7 @@
 """
 Test cho core/log_parser.py
 """
+import json
 import os
 import tempfile
 import unittest
@@ -242,6 +243,73 @@ class StreamingAndMemoryTests(unittest.TestCase):
             stopped = sum(1 for _ in parse_log_file(path, should_stop=lambda: True))
             self.assertLess(stopped, 50000)
             self.assertGreater(stopped, 0)
+
+
+class BlockTextFormatTests(unittest.TestCase):
+    """Các dòng của block được nối bằng đúng một ký tự xuống dòng (không chèn dòng trống giữa các dòng)"""
+
+    REQUEST_HEADER = f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42"
+
+    def request_block(self, body_lines):
+        return (log_line("10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter") + "\n"
+                "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n" + "".join(line + "\n" for line in body_lines))
+
+    def test_lines_are_joined_without_blank_lines_in_between(self):
+        entry = parse(self.request_block(['{"a": 1}']))[0]
+
+        expected = (log_line("10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter")
+                    + '\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n{"a": 1}')
+        self.assertEqual(entry.message, expected)
+        self.assertEqual(entry.raw_line, expected)
+
+    def test_pretty_printed_json_body_keeps_its_original_lines(self):
+        body = ["{", '  "a": 1,', '  "b": [1, 2]', "}"]
+        message = parse(self.request_block(body))[0].message
+
+        self.assertTrue(message.endswith("[BODY REQUEST]:\n" + "\n".join(body)))
+        self.assertEqual(json.loads("\n".join(message.split("\n")[-4:])), {"a": 1, "b": [1, 2]})
+
+    def test_a_blank_line_inside_the_body_stays_a_single_blank_line(self):
+        message = parse(self.request_block(["{", '  "a": 1,', "", '  "b": 2', "}"]))[0].message
+
+        self.assertTrue(message.endswith('{\n  "a": 1,\n\n  "b": 2\n}'))
+        self.assertNotIn("\n\n\n", message)
+
+    def test_no_blank_line_between_header_lines(self):
+        message = parse(self.request_block(["x"]))[0].message
+
+        self.assertNotIn("\n\n", message)
+
+    def test_trailing_blank_lines_are_trimmed(self):
+        # Block ngắn (dưới 3 dòng) nên các dòng trống phía sau vẫn được đọc vào block rồi mới bị cắt bỏ
+        header = log_line("10:00:00.100", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200")
+        entries = parse(header + "\n\n\n" + log_line("10:00:01.000", "INFO", "next") + "\n")
+
+        self.assertEqual(entries[0].message, header)
+        self.assertEqual(entries[1].line_number, 4)
+
+        at_end_of_file = parse(header + "\n\n\n")
+        self.assertEqual(at_end_of_file[0].message, header)
+
+    def test_header_on_the_next_line_is_joined_with_a_single_newline(self):
+        first = log_line("10:00:00.100", "INFO", "", cls="j.e.api.LoggingFilter")
+        entry = parse(first + "\n" + self.REQUEST_HEADER + "\n[METHOD]: GET\n")[0]
+
+        self.assertEqual(entry.message, first + "\n" + self.REQUEST_HEADER + "\n[METHOD]: GET")
+
+    def test_crlf_files_give_the_same_text_as_lf_files(self):
+        text = self.request_block(["{", '  "a": 1', "}"])
+
+        lf = parse(text)[0].message
+        crlf = parse(text, newline="\r\n")[0].message
+        self.assertEqual(crlf, lf)
+        self.assertNotIn("\r", crlf)
+
+    def test_block_limited_to_50_lines_has_exactly_51_lines_of_text(self):
+        header = log_line("10:00:00.100", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200")
+        message = parse(header + "\n" + "\n".join(f"line{i}" for i in range(70)) + "\n")[0].message
+
+        self.assertEqual(message.split("\n"), [header] + [f"line{i}" for i in range(50)])
 
 
 if __name__ == "__main__":

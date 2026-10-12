@@ -235,13 +235,14 @@ def _read_entry(reader: _LineReader, source_file: Optional[str] = None) -> Optio
 
     # Block LOGGING REQUEST/PAYLOAD/RESPONSE: đọc thêm các dòng của block
     if entry.log_type in _BLOCK_LOG_TYPES:
-        block_lines = [first_line]
+        # Các dòng được bỏ ký tự xuống dòng ở cuối để khi nối bằng '\n' không sinh thêm dòng trống giữa các dòng
+        block_lines = [first_line.rstrip('\r\n')]
 
         # Nếu message rỗng, dòng tiếp theo có thể là header của block
         if not entry.message.strip():
             next_line = reader.peek()
             if next_line is not None and _has_block_header(next_line):
-                block_lines.append(reader.next_line())
+                block_lines.append(reader.next_line().rstrip('\r\n'))
 
         # Đọc cho đến khi gặp dòng log mới (có timestamp), block mới, hoặc hết block
         while True:
@@ -260,11 +261,15 @@ def _read_entry(reader: _LineReader, source_file: Optional[str] = None) -> Optio
                 if following is not None and _TIMESTAMP_PREFIX_RE.match(following):
                     break
 
-            block_lines.append(reader.next_line())
+            block_lines.append(reader.next_line().rstrip('\r\n'))
 
             # Giới hạn độ dài block
             if len(block_lines) > _MAX_BLOCK_LINES:
                 break
+
+        # Bỏ các dòng trống ở cuối block (dòng trống ở giữa, ví dụ trong body JSON, vẫn được giữ)
+        while len(block_lines) > 1 and not block_lines[-1].strip():
+            block_lines.pop()
 
         # message và raw_line của block giống hệt nhau nên dùng chung một object chuỗi
         block_text = '\n'.join(block_lines)

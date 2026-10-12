@@ -293,5 +293,50 @@ class MainWindowFilteringTests(UiTestCase):
                         self.status())
 
 
+class ParsedBlockDisplayTests(UiTestCase):
+    """Từ file log thật qua parser tới khung hiển thị và file xuất: không có dòng trống chen giữa các dòng"""
+
+    PRETTY = '{\n  "a": 1,\n  "b": [1, 2]\n}'
+
+    def setUp(self):
+        from core.log_parser import parse_log_file
+        from ui.log_viewer import LogViewer
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        path = write_file(self._tmp.name, "app.log", (
+            log_line("10:00:00.000", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
+                     cls="j.e.api.LoggingFilter") + "\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
+            + self.PRETTY + "\n"
+            + log_line("10:00:00.500", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
+                       cls="j.e.api.LoggingFilter") + "\n[BODY RESPONSE]:\n" + self.PRETTY + "\n"))
+        self.viewer = LogViewer()
+        self.viewer.set_entries(list(parse_log_file(path)))
+        self.group = self.viewer.table_model.get_grouped_entries()[0]
+
+    def test_request_and_response_panes_show_the_json_as_written(self):
+        self.viewer._show_grouped_entry_detail(self.group)
+
+        self.assertEqual(self.viewer.request_text.toPlainText(), self.PRETTY)
+        self.assertEqual(self.viewer.response_text.toPlainText(), self.PRETTY)
+
+    def test_full_log_has_no_blank_lines(self):
+        self.viewer._show_grouped_entry_detail(self.group)
+
+        lines = self.viewer.full_log_text.toPlainText().split("\n")
+        self.assertNotIn("", lines)
+        self.assertEqual(len(lines), 2 * (1 + 3 + 4) - 2)  # 2 header + METHOD/PATH/BODY + 2 x 4 dòng JSON
+
+    def test_markdown_export_has_no_blank_lines_inside_the_log_section(self):
+        path = os.path.join(self._tmp.name, "out.md")
+        self.viewer.export_entries(self.viewer.table_model.get_grouped_entries(), path)
+
+        with open(path, encoding="utf-8") as f:
+            content = f.read()
+        log_section = content.split("**Log Chi Tiết:**\n\n```\n")[1].split("\n```")[0]
+        self.assertNotIn("\n\n", log_section)
+        self.assertIn(self.PRETTY, content)
+
+
 if __name__ == "__main__":
     unittest.main()
