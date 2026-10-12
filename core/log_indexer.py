@@ -1,6 +1,7 @@
 """
 Indexer để xây dựng index cho tìm kiếm và lọc nhanh
 """
+import re
 from bisect import bisect_left, bisect_right
 from typing import Dict, List, Set, Optional
 from datetime import datetime
@@ -10,6 +11,23 @@ from models.log_entry import LogEntry
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Một từ khóa là "cụm trong dấu nháy kép" (nháy chưa đóng thì lấy đến hết chuỗi) hoặc chuỗi không chứa khoảng trắng
+_KEYWORD_TERM_RE = re.compile(r'"([^"]*)(?:"|$)|(\S+)')
+
+
+def parse_keyword_terms(keyword: str) -> List[str]:
+    """
+    Tách ô tìm kiếm từ khóa thành các term (chữ thường, bỏ trùng, giữ thứ tự nhập).
+    - Các từ cách nhau bởi khoảng trắng là các term riêng: abc def -> ["abc", "def"]
+    - Cụm trong dấu nháy kép là một term duy nhất, giữ cả khoảng trắng bên trong: "abc def" -> ["abc def"]
+    """
+    terms: List[str] = []
+    for phrase, word in _KEYWORD_TERM_RE.findall(keyword):
+        term = (phrase or word).lower()
+        if term and term not in terms:
+            terms.append(term)
+    return terms
 
 
 class LogIndexer:
@@ -27,9 +45,7 @@ class LogIndexer:
         self.method_index: Dict[str, Set[int]] = defaultdict(set)  # method -> set of entry indices
         self.request_id_index: Dict[str, Set[int]] = defaultdict(set)  # request_id -> set of entry indices
         self.user_id_index: Dict[str, Set[int]] = defaultdict(set)  # user_id -> set of entry indices
-        self.keyword_index: Dict[str, Set[int]] = defaultdict(set)  # keyword -> set of entry indices
-        
-        # Inverted index cho tìm kiếm nhanh
+
         self._built = False
     
     def add_entry(self, entry: LogEntry) -> int:
@@ -55,8 +71,7 @@ class LogIndexer:
         self.method_index.clear()
         self.request_id_index.clear()
         self.user_id_index.clear()
-        self.keyword_index.clear()
-        
+
         for idx, entry in enumerate(self.entries):
             # Timestamp index
             self.timestamp_index.append((entry.timestamp, idx))
@@ -84,14 +99,7 @@ class LogIndexer:
             # User ID index
             if entry.user_id:
                 self.user_id_index[entry.user_id].add(idx)
-            
-            # Keyword index - index các từ trong message
-            if entry.message:
-                words = self._extract_words(entry.message.lower())
-                for word in words:
-                    if len(word) >= 3:  # Chỉ index từ có ít nhất 3 ký tự
-                        self.keyword_index[word].add(idx)
-        
+
         # Sắp xếp timestamp index
         self.timestamp_index.sort(key=lambda x: x[0])
         self._timestamps = [ts for ts, _ in self.timestamp_index]
@@ -101,13 +109,6 @@ class LogIndexer:
         if self.level_index:
             for level, indices in self.level_index.items():
                 logger.debug(f"Level {level}: {len(indices)} entries")
-    
-    def _extract_words(self, text: str) -> Set[str]:
-        """Trích xuất các từ từ text"""
-        import re
-        # Tách theo các ký tự không phải chữ số
-        words = re.findall(r'\b\w+\b', text)
-        return set(words)
     
     def get_entries_by_level(self, levels: List[str]) -> Set[int]:
         """Lấy các entry indices theo level"""
@@ -224,34 +225,31 @@ class LogIndexer:
         return {idx for _, idx in self.timestamp_index[start_idx:end_idx]}
     
     def get_entries_by_keyword(self, keyword: str) -> Set[int]:
-        """Lấy các entry indices chứa keyword"""
-        if not keyword:
+        """
+        Lấy các entry indices có message chứa keyword.
+
+        - Tìm theo chuỗi con, không phân biệt hoa thường ("Exception" khớp "NullPointerException").
+        - Nhiều từ cách nhau bởi khoảng trắng: message phải chứa tất cả các từ (AND), ở vị trí bất kỳ.
+        - Dùng dấu nháy kép để tìm nguyên cụm: "Unexpected failure".
+
+        Không dùng inverted index: quét 190 nghìn message mất khoảng 40ms, trong khi index theo từ
+        tốn hàng trăm MB RAM và vài giây khi load, lại không tìm được chuỗi con.
+        """
+        terms = parse_keyword_terms(keyword) if keyword else []
+        if not terms:
             return set()
-        
-        keyword_lower = keyword.lower()
-        words = self._extract_words(keyword_lower)
-        
-        if not words:
-            # Nếu không tách được từ, tìm trong toàn bộ message
-            result = set()
-            for idx, entry in enumerate(self.entries):
-                if keyword_lower in entry.message.lower():
-                    result.add(idx)
-            return result
-        
-        # Tìm intersection của các từ
-        result = None
-        for word in words:
-            if word in self.keyword_index:
-                if result is None:
-                    result = self.keyword_index[word].copy()
-                else:
-                    result &= self.keyword_index[word]
-            else:
-                # Nếu một từ không có trong index, không có kết quả
-                return set()
-        
-        return result if result is not None else set()
+
+        return {
+            idx for idx, entry in enumerate(self.entries)
+            if self._contains_all(entry.message.lower(), terms)
+        }
+
+    @staticmethod
+    def _contains_all(text: str, terms: List[str]) -> bool:
+        for term in terms:
+            if term not in text:
+                return False
+        return True
     
     def search_in_message(self, search_text: str, case_sensitive: bool = False) -> Set[int]:
         """Tìm kiếm text trong message"""
@@ -280,6 +278,5 @@ class LogIndexer:
         self.method_index.clear()
         self.request_id_index.clear()
         self.user_id_index.clear()
-        self.keyword_index.clear()
         self._built = False
 

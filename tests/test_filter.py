@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime
 
 from core.log_filter import LogFilter
+from core.log_indexer import parse_keyword_terms
 from tests.helpers import build_indexer, line_numbers, make_entry
 
 RID1 = "11111111-aaaa-bbbb-cccc-000000000001"
@@ -108,6 +109,81 @@ class LevelFilterTests(unittest.TestCase):
         self.filter.clear_filters()
         self.assertIsNone(self.filter.levels)
         self.assertEqual(line_numbers(self.filter.apply_filters()), [1, 2, 3])
+
+
+class ParseKeywordTermsTests(unittest.TestCase):
+    def test_words_are_split_lowercased_and_deduplicated_in_order(self):
+        self.assertEqual(parse_keyword_terms("Order  FAILED order"), ["order", "failed"])
+
+    def test_quoted_phrase_is_one_term_and_keeps_inner_spaces(self):
+        self.assertEqual(parse_keyword_terms('"Unexpected failure" user-id'), ["unexpected failure", "user-id"])
+
+    def test_unclosed_quote_takes_the_rest_of_the_text(self):
+        self.assertEqual(parse_keyword_terms('abc "unexpected fail'), ["abc", "unexpected fail"])
+
+    def test_nothing_usable(self):
+        for text in ("", "   ", '""', '"'):
+            self.assertEqual(parse_keyword_terms(text), [], repr(text))
+
+
+class KeywordSearchTests(unittest.TestCase):
+    def setUp(self):
+        self.indexer = build_indexer([
+            make_entry(1, message="Unexpected failure\njava.lang.NullPointerException: boom\n\tat j.e.api.OrderService.run(OrderService.java:10)"),
+            make_entry(2, message="LOGGING REQUEST [REQUEST-ID]: abc [USER-ID]: 42"),
+            make_entry(3, message="order failed for user 7"),
+            make_entry(4, message="failed to load order"),
+            make_entry(5, level="ERROR", message="Batch started"),
+        ])
+        self.filter = LogFilter(self.indexer)
+
+    def search(self, keyword):
+        return sorted(i + 1 for i in self.indexer.get_entries_by_keyword(keyword))
+
+    def test_matches_part_of_a_word(self):
+        self.assertEqual(self.search("Exception"), [1])
+        self.assertEqual(self.search("NullPointer"), [1])
+        self.assertEqual(self.search("rderSer"), [1])
+
+    def test_case_insensitive(self):
+        self.assertEqual(self.search("nullpointerexception"), [1])
+        self.assertEqual(self.search("BATCH"), [5])
+
+    def test_short_terms_and_punctuation(self):
+        self.assertEqual(self.search("id"), [2])
+        self.assertEqual(self.search("user-id"), [2])
+        self.assertEqual(self.search("OrderService.java:10"), [1])
+        self.assertEqual(self.search("[REQUEST-ID]: abc"), [2])
+
+    def test_searches_stack_trace_lines_of_multiline_message(self):
+        self.assertEqual(self.search("at j.e.api"), [1])
+
+    def test_several_words_must_all_be_present_in_any_order(self):
+        self.assertEqual(self.search("order failed"), [3, 4])
+        self.assertEqual(self.search("failed order"), [3, 4])
+        self.assertEqual(self.search("order failed user"), [3])
+
+    def test_quoted_phrase_matches_only_the_exact_phrase(self):
+        self.assertEqual(self.search('"order failed"'), [3])
+        self.assertEqual(self.search('"failed order"'), [])
+        self.assertEqual(self.search('"order failed" user'), [3])
+        self.assertEqual(self.search('"unexpected failure"'), [1])
+
+    def test_unknown_or_unusable_keyword_matches_nothing(self):
+        for keyword in ("zzzqqq", "", "   ", '""'):
+            self.assertEqual(self.search(keyword), [], repr(keyword))
+
+    def test_works_through_log_filter_and_combines_with_and_filters(self):
+        self.filter.set_keyword_search("Exception")
+        self.assertEqual(line_numbers(self.filter.apply_filters()), [1])
+
+        self.filter.set_keyword_search("order")
+        self.filter.set_levels(["ERROR"])  # keyword khớp 1, 3, 4 nhưng chỉ entry 5 có level ERROR
+        self.assertEqual(self.filter.apply_filters(), [])
+
+    def test_empty_indexer(self):
+        indexer = build_indexer([])
+        self.assertEqual(indexer.get_entries_by_keyword("anything"), set())
 
 
 class RequestResponseSearchTests(unittest.TestCase):

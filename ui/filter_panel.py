@@ -440,7 +440,14 @@ class FilterPanel(QWidget):
         self.keyword_input.setFont(input_font)
         self.keyword_input.setStyleSheet(self.class_input.styleSheet())
         keyword_layout.addWidget(self.keyword_input)
-        
+
+        keyword_hint = QLabel('Tìm chuỗi con, không phân biệt hoa thường. '
+                              'Nhiều từ: phải chứa tất cả. Dùng "..." để tìm nguyên cụm.')
+        keyword_hint.setWordWrap(True)
+        keyword_hint.setStyleSheet("color: #aaaaaa; font-size: 9pt; font-style: italic; "
+                                   f"padding: 2px 0px; background-color: {dark_bg};")
+        keyword_layout.addWidget(keyword_hint)
+
         keyword_group.setLayout(keyword_layout)
         scroll_layout.addWidget(keyword_group)
         

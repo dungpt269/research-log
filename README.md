@@ -12,7 +12,7 @@
   - API Path
   - Tìm kiếm trong Request body
   - Tìm kiếm trong Response body
-  - Tìm kiếm từ khóa
+  - Tìm kiếm từ khóa (tìm chuỗi con, không phân biệt hoa thường; nhiều từ = phải chứa tất cả; `"..."` để tìm nguyên cụm)
 - **Hiển thị log**:
   - Bảng với các cột: Thời gian, Mức độ, Class, Thông điệp
   - Xem chi tiết đầy đủ khi click vào entry
