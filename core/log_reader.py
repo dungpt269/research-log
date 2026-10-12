@@ -1,6 +1,7 @@
 """
 Đọc file log hiệu quả với background thread
 """
+import os
 import threading
 from typing import List, Callable, Optional
 from pathlib import Path
@@ -15,7 +16,10 @@ logger = get_logger(__name__)
 
 class LogReader:
     """Đọc và index log files trong background thread"""
-    
+
+    # Phần của thanh tiến độ dành cho việc đọc file; phần còn lại dành cho dựng index
+    PARSE_PROGRESS_SHARE = 0.95
+
     def __init__(self):
         self.indexer = LogIndexer()
         self.is_loading = False
@@ -67,46 +71,62 @@ class LogReader:
 
         try:
             total_files = len(file_paths)
-            
+            # Tiến độ tính theo số byte đã đọc trên tổng dung lượng, nên một file lớn cũng có thanh tiến độ chạy mượt
+            file_sizes = [self._file_size(path) for path in file_paths]
+            total_bytes = sum(file_sizes)
+            bytes_done = 0  # Tổng dung lượng các file đã đọc xong
+            last_percent = [-1]  # Chỉ báo UI khi phần trăm thay đổi để không gửi quá nhiều sự kiện
+
+            def report_parse_progress(bytes_read: int, file_idx: int, file_name: str):
+                if total_bytes > 0:
+                    fraction = (bytes_done + bytes_read) / total_bytes
+                else:
+                    fraction = file_idx / total_files
+                percent = int(fraction * 100)
+                if percent != last_percent[0] and self._progress_callback:
+                    last_percent[0] = percent
+                    self._safe_callback(self._progress_callback, self.PARSE_PROGRESS_SHARE * fraction,
+                                        f"Đang đọc: {file_name}")
+
             for file_idx, file_path in enumerate(file_paths):
                 if self._stop_event.is_set():
                     break
-                
-                # Update progress - thread-safe
-                file_progress = file_idx / total_files if total_files > 0 else 0
-                if self._progress_callback:
-                    self._safe_callback(self._progress_callback, file_progress, f"Đang đọc: {Path(file_path).name}")
-                
+
+                file_name = Path(file_path).name
+                report_parse_progress(0, file_idx, file_name)
+
                 # Parse file
                 entry_count = 0
                 try:
-                    for entry in parse_log_file(file_path):
+                    for entry in parse_log_file(
+                            file_path,
+                            progress_callback=lambda read, _total, i=file_idx, n=file_name: report_parse_progress(read, i, n),
+                            should_stop=self._stop_event.is_set):
                         if entry:  # Chỉ thêm entry hợp lệ
                             self.indexer.add_entry(entry)
                             entry_count += 1
 
                     self.loaded_files.append(file_path)
-                    logger.debug(f"Parsed {entry_count} entries from {Path(file_path).name}")
+                    logger.debug("Parsed %d entries from %s", entry_count, file_name)
 
                 except Exception as e:
                     # Một file lỗi không làm hỏng các file còn lại; lỗi được gom lại để báo cho người dùng
-                    logger.error(f"Error reading {Path(file_path).name}: {e}", exc_info=True)
-                    self.errors.append(f"{Path(file_path).name}: {e}")
+                    logger.error(f"Error reading {file_name}: {e}", exc_info=True)
+                    self.errors.append(f"{file_name}: {e}")
 
-            # Build indexes
-            if self._progress_callback:
-                self._safe_callback(self._progress_callback, 0.95, "Đang xây dựng index...")
-            
-            logger.debug(f"Building indexes for {len(self.indexer.entries)} entries")
-            self.indexer.build_indexes()
-            logger.debug(f"Indexes built. Level index has {len(self.indexer.level_index)} levels")
-            if self.indexer.level_index:
-                for level, indices in list(self.indexer.level_index.items())[:5]:
-                    logger.debug(f"Level {level}: {len(indices)} entries")
-            
-            self.total_entries = len(self.indexer.entries)
-            if self._progress_callback:
-                self._safe_callback(self._progress_callback, 1.0, f"Hoàn thành: {self.total_entries} entries")
+                bytes_done += file_sizes[file_idx]
+
+            # Bị yêu cầu dừng giữa chừng thì không cần dựng index cho dữ liệu dở dang
+            if not self._stop_event.is_set():
+                if self._progress_callback:
+                    self._safe_callback(self._progress_callback, self.PARSE_PROGRESS_SHARE, "Đang xây dựng index...")
+
+                logger.debug("Building indexes for %d entries", len(self.indexer.entries))
+                self.indexer.build_indexes()
+
+                self.total_entries = len(self.indexer.entries)
+                if self._progress_callback:
+                    self._safe_callback(self._progress_callback, 1.0, f"Hoàn thành: {self.total_entries} entries")
 
         except Exception as e:
             logger.error(f"Exception in _load_files_thread: {e}", exc_info=True)
@@ -121,6 +141,13 @@ class LogReader:
             else:
                 logger.warning("No complete_callback set!")
     
+    @staticmethod
+    def _file_size(path: str) -> int:
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0  # Lỗi mở file sẽ được báo khi đọc file
+
     def _safe_callback(self, callback: Callable, *args, **kwargs):
         """
         Gọi callback một cách thread-safe
@@ -128,9 +155,7 @@ class LogReader:
         bên trong để đảm bảo thread safety, nên có thể gọi trực tiếp từ background thread.
         """
         try:
-            logger.debug(f"Calling callback with args: {args}, kwargs: {kwargs}")
             callback(*args, **kwargs)
-            logger.debug("Callback called successfully")
         except Exception as e:
             logger.error(f"Error in callback: {e}", exc_info=True)
     

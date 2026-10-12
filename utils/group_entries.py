@@ -1,10 +1,12 @@
 """
 Utility để nhóm log entries theo REQUEST-ID
 """
-from typing import List, Dict, Hashable
+import threading
+from typing import List, Dict, Hashable, Optional
 from datetime import datetime
 from models.log_entry import LogEntry
 from models.grouped_log_entry import GroupedLogEntry
+from utils.cancellation import iter_cancellable
 
 
 def _group_key(entry: LogEntry) -> Hashable:
@@ -19,7 +21,8 @@ def _group_key(entry: LogEntry) -> Hashable:
     return id(entry)
 
 
-def group_entries_by_request_id(entries: List[LogEntry], all_entries: List[LogEntry] = None) -> List[GroupedLogEntry]:
+def group_entries_by_request_id(entries: List[LogEntry], all_entries: List[LogEntry] = None,
+                                cancel_event: Optional[threading.Event] = None) -> List[GroupedLogEntry]:
     """
     Nhóm các log entries theo REQUEST-ID
 
@@ -27,6 +30,7 @@ def group_entries_by_request_id(entries: List[LogEntry], all_entries: List[LogEn
         entries: Danh sách các log entries đã filter (để xác định grouped entries nào cần hiển thị)
         all_entries: Danh sách TẤT CẢ log entries (để group đầy đủ tất cả log của mỗi request)
                     Nếu None, sẽ dùng entries
+        cancel_event: Nếu được set trong lúc đang nhóm thì ném OperationCancelled
 
     Returns:
         Danh sách các GroupedLogEntry (mỗi entry đại diện cho một request)
@@ -39,17 +43,17 @@ def group_entries_by_request_id(entries: List[LogEntry], all_entries: List[LogEn
         all_entries = entries
 
     # Các khóa nhóm cần hiển thị (có ít nhất một entry nằm trong filtered entries)
-    wanted_keys = {_group_key(entry) for entry in entries}
+    wanted_keys = {_group_key(entry) for entry in iter_cancellable(entries, cancel_event)}
 
     # Nhóm entries từ all_entries theo khóa, bỏ qua các nhóm không cần hiển thị
     grouped_dict: Dict[Hashable, List[LogEntry]] = {}
-    for entry in all_entries:
+    for entry in iter_cancellable(all_entries, cancel_event):
         key = _group_key(entry)
         if key in wanted_keys:
             grouped_dict.setdefault(key, []).append(entry)
 
     grouped_entries = []
-    for key, entry_list in grouped_dict.items():
+    for key, entry_list in iter_cancellable(grouped_dict.items(), cancel_event):
         request_id = key if isinstance(key, str) else ""
         grouped_entries.append(GroupedLogEntry(request_id=request_id, entries=entry_list))
 

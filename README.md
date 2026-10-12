@@ -19,9 +19,9 @@
   - Tô sáng theo mức độ (ERROR: đỏ, WARN: vàng, DEBUG: xanh)
 - **Xuất kết quả**: Markdown hoặc CSV
 - **Hiệu năng cao**: 
-  - Indexing cho tìm kiếm nhanh
-  - Lazy loading
-  - Background thread cho file lớn
+  - Index cho các bộ lọc (level, thời gian, class, path, REQUEST-ID...)
+  - Đọc file theo từng dòng trong background thread, thanh tiến độ theo dung lượng đã đọc
+  - Lọc và nhóm chạy ở background thread (hủy được khi đổi bộ lọc), giao diện không bị đứng
   - Debounce filter input
 
 ## Cài Đặt
@@ -77,12 +77,13 @@ log-research-app/
    - Chọn mức độ log cần hiển thị
    - Đặt khoảng thời gian (nếu cần)
    - Nhập class name, path, hoặc từ khóa để tìm kiếm
+   - Tích "Ẩn dòng không có REQUEST-ID" để chỉ giữ các dòng log thuộc một request (mỗi dòng không có REQUEST-ID là một hàng riêng trong bảng)
 3. **Xem chi tiết**: Click vào một dòng trong bảng để xem log đầy đủ ở phần dưới
 4. **Xuất kết quả**: Click "Xuất Kết Quả" hoặc Ctrl+E để xuất các entry đã lọc
 
 ## Yêu Cầu
 
-- Python 3.9+
+- Python 3.10+
 - PyQt6
 
 ## Ghi Chú

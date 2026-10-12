@@ -1,9 +1,11 @@
 """
 Test cho utils/group_entries.py
 """
+import threading
 import unittest
 
 from tests.helpers import make_entry
+from utils.cancellation import OperationCancelled
 from utils.group_entries import group_entries_by_request_id
 
 RID1 = "11111111-aaaa-bbbb-cccc-000000000001"
@@ -65,6 +67,18 @@ class GroupingTests(unittest.TestCase):
 
     def test_empty_input(self):
         self.assertEqual(group_entries_by_request_id([]), [])
+
+
+class GroupingCancelTests(unittest.TestCase):
+    def test_cancelled_grouping_raises(self):
+        event = threading.Event()
+        event.set()
+        with self.assertRaises(OperationCancelled):
+            group_entries_by_request_id([make_entry(1, request_id=RID1)], cancel_event=event)
+
+    def test_unset_event_does_not_change_the_result(self):
+        entries = [make_entry(1, request_id=RID1), make_entry(2)]
+        self.assertEqual(len(group_entries_by_request_id(entries, cancel_event=threading.Event())), 2)
 
 
 if __name__ == "__main__":

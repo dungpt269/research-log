@@ -5,6 +5,11 @@
 Entry point của ứng dụng
 """
 import sys
+
+# Ứng dụng dùng dataclass(slots=True) nên cần Python 3.10+; báo rõ ràng thay vì để lỗi import khó hiểu
+if sys.version_info < (3, 10):
+    sys.exit(f"Cần Python 3.10 trở lên (đang dùng {sys.version.split()[0]}).")
+
 import traceback
 from pathlib import Path
 from PyQt6.QtWidgets import QApplication, QMessageBox

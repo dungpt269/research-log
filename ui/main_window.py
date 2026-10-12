@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QMetaObject, Q_ARG, py
 from PyQt6.QtGui import QAction, QIcon
 from typing import List
 from ui.filter_panel import FilterPanel
+from ui.filter_runner import FilterRunner
 from ui.log_viewer import LogViewer
 from core.log_reader import LogReader
 from core.log_filter import LogFilter
@@ -27,6 +28,8 @@ class MainWindow(QMainWindow):
         # Core components
         self.log_reader = LogReader()
         self.log_filter = None  # Sẽ được khởi tạo sau khi load files
+        # Lọc và nhóm chạy ở thread nền để giao diện không bị đứng khi dữ liệu lớn
+        self.filter_runner = FilterRunner(self)
         
         # UI components
         self.filter_panel = None
@@ -112,6 +115,10 @@ class MainWindow(QMainWindow):
         if self.filter_panel:
             self.filter_panel.filter_changed.connect(self._on_filter_changed)
         
+        # Kết quả lọc từ thread nền (slot là method của QObject nên được gọi trong main thread)
+        self.filter_runner.finished.connect(self._on_filter_finished)
+        self.filter_runner.failed.connect(self._on_filter_failed)
+        
         # Log reader callbacks
         self.log_reader._progress_callback = self._on_load_progress
         self.log_reader._complete_callback = self._on_load_complete
@@ -130,6 +137,10 @@ class MainWindow(QMainWindow):
     
     def _load_files(self, file_paths: List[str]):
         """Load files"""
+        # Dữ liệu cũ sắp bị thay thế: dừng hẳn việc lọc đang chạy và bỏ filter cũ cho đến khi load xong
+        self.filter_runner.cancel(wait=True)
+        self.log_filter = None
+        
         self.status_label.setText("Đang tải files...")
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
@@ -226,40 +237,31 @@ class MainWindow(QMainWindow):
         self._apply_filters()
     
     def _apply_filters(self):
-        """Áp dụng filters và cập nhật viewer"""
+        """Áp dụng filters: chạy lọc và nhóm ở thread nền, kết quả được hiển thị trong _on_filter_finished"""
         if not self.log_filter:
             return
         
-        # Debug: Kiểm tra số entries trong indexer
-        total_entries = len(self.log_reader.indexer.entries) if self.log_reader.indexer else 0
+        self.status_label.setText("Đang lọc...")
+        self.filter_runner.start(self.log_filter)
+    
+    @pyqtSlot(int, int, object)
+    def _on_filter_finished(self, generation: int, filtered_count: int, grouped_entries):
+        """Nhận kết quả lọc từ thread nền (chạy trong main thread)"""
+        if generation != self.filter_runner.generation:
+            return  # Kết quả của lần lọc cũ, đã có lần lọc mới hơn
         
-        filtered_entries = self.log_filter.apply_filters()
+        self.log_viewer.set_grouped_entries(grouped_entries)
         
-        # Debug output
-        logger.debug(f"Total entries in indexer: {total_entries}")
-        logger.debug(f"Filtered entries: {len(filtered_entries)}")
-        logger.debug(f"Filter levels: {self.log_filter.levels}")
-        if total_entries > 0 and len(filtered_entries) == 0:
-            logger.warning("Has entries but filter returned empty!")
-            logger.debug(f"Filter class_pattern: '{self.log_filter.class_pattern}'")
-            logger.debug(f"Filter path_pattern: '{self.log_filter.path_pattern}'")
-            logger.debug(f"Filter keyword_search: '{self.log_filter.keyword_search}'")
-            logger.debug(f"Filter time_range: {self.log_filter.start_time} to {self.log_filter.end_time}")
-        
-        if self.log_viewer:
-            # Truyền cả filtered entries và all entries để có thể tìm related entries
-            all_entries = self.log_reader.indexer.entries if self.log_reader.indexer else []
-            self.log_viewer.set_entries(filtered_entries, all_entries)
-            logger.debug(f"Called log_viewer.set_entries with {len(filtered_entries)} filtered entries, {len(all_entries)} total entries")
-        
-        # Update status - hiển thị số grouped entries
-        from utils.group_entries import group_entries_by_request_id
-        grouped_entries = group_entries_by_request_id(filtered_entries)
-        filtered = len(filtered_entries)
-        grouped_count = len(grouped_entries)
-        status_text = f"Tổng: {total_entries} entries | Đã lọc: {filtered} entries | Nhóm: {grouped_count} requests"
-        if hasattr(self, 'status_label'):
-            self.status_label.setText(status_text)
+        total_entries = len(self.log_reader.indexer.entries)
+        self.status_label.setText(
+            f"Tổng: {total_entries} entries | Đã lọc: {filtered_count} entries | Nhóm: {len(grouped_entries)} requests")
+    
+    @pyqtSlot(int, str)
+    def _on_filter_failed(self, generation: int, message: str):
+        """Nhận lỗi từ thread nền (chạy trong main thread)"""
+        if generation != self.filter_runner.generation:
+            return
+        self.status_label.setText(f"Lỗi khi lọc: {message}")
     
     def _export_results(self):
         """Xuất kết quả"""
@@ -310,6 +312,7 @@ class MainWindow(QMainWindow):
         )
         
         if reply == QMessageBox.StandardButton.Yes:
+            self.filter_runner.cancel(wait=True)
             self.log_reader.clear()
             self.log_filter = None
             if self.log_viewer:
@@ -320,6 +323,7 @@ class MainWindow(QMainWindow):
     
     def closeEvent(self, event):
         """Xử lý khi đóng cửa sổ"""
+        self.filter_runner.cancel(wait=True)
         self.log_reader.stop_loading()
         event.accept()
 

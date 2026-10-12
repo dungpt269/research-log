@@ -301,6 +301,13 @@ class FilterPanel(QWidget):
         self.request_id_input.setStyleSheet(self.class_input.styleSheet())
         request_id_layout.addWidget(self.request_id_input)
         
+        # Ẩn các dòng log không thuộc request nào (không có REQUEST-ID), mỗi dòng đó nếu không ẩn sẽ là một hàng trong bảng
+        self.hide_no_request_id_checkbox = QCheckBox("Ẩn dòng không có REQUEST-ID")
+        self.hide_no_request_id_checkbox.stateChanged.connect(self._on_filter_changed)
+        self.hide_no_request_id_checkbox.setFont(checkbox_font)
+        self.hide_no_request_id_checkbox.setStyleSheet(self.class_regex_checkbox.styleSheet())
+        request_id_layout.addWidget(self.hide_no_request_id_checkbox)
+        
         request_id_group.setLayout(request_id_layout)
         scroll_layout.addWidget(request_id_group)
         
@@ -674,6 +681,7 @@ class FilterPanel(QWidget):
         # Request ID filter
         request_id_pattern = self.request_id_input.text().strip()
         self.log_filter.set_request_id_filter(request_id_pattern)
+        self.log_filter.set_only_with_request_id(self.hide_no_request_id_checkbox.isChecked())
         
         # Method filter (tags)
         self.log_filter.set_method_filter(self.selected_methods)
@@ -713,6 +721,7 @@ class FilterPanel(QWidget):
         self.class_input.clear()
         self.class_regex_checkbox.setChecked(False)
         self.request_id_input.clear()
+        self.hide_no_request_id_checkbox.setChecked(False)
         # Clear method selection
         self.selected_methods.clear()
         self._update_method_button_text()

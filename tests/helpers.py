@@ -2,6 +2,7 @@
 Hàm dùng chung cho các test
 """
 import os
+import time
 from datetime import datetime
 from typing import Iterable, List
 
@@ -24,14 +25,15 @@ def log_line(time: str, level: str, message: str, thread: str = "http-nio-8080-e
 
 
 def make_entry(line_number: int, time: str = "10:00:00.000", level: str = "INFO", request_id=None,
-               log_type: str = "OTHER", message: str = "msg", source_file: str = "a.log", **kwargs) -> LogEntry:
+               log_type: str = "OTHER", message: str = "msg", source_file: str = "a.log",
+               class_name: str = "j.e.api.Foo", **kwargs) -> LogEntry:
     """Tạo LogEntry nhanh cho test (không cần parse từ file)"""
     return LogEntry(
         line_number=line_number,
         timestamp=datetime.strptime(f"2025-12-18 {time}", "%Y-%m-%d %H:%M:%S.%f"),
         level=level,
         thread="t",
-        class_name="j.e.api.Foo",
+        class_name=class_name,
         message=message,
         request_id=request_id,
         log_type=log_type,
@@ -50,3 +52,17 @@ def build_indexer(entries: Iterable[LogEntry]) -> LogIndexer:
 
 def line_numbers(entries: List[LogEntry]) -> List[int]:
     return sorted(e.line_number for e in entries)
+
+
+def wait_until(predicate, timeout: float = 10.0, app=None) -> bool:
+    """Đợi predicate() trả về True (tối đa timeout giây); nếu có app (QApplication) thì xử lý sự kiện Qt trong lúc đợi"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if app is not None:
+            app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.005)
+    if app is not None:
+        app.processEvents()
+    return predicate()

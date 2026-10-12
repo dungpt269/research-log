@@ -14,7 +14,7 @@ Hướng dẫn này sẽ giúp bạn cài đặt ứng dụng trên máy tính W
 
 1. **Tải Python:**
    - Truy cập: https://www.python.org/downloads/
-   - Tải phiên bản Python 3.9 trở lên (khuyến nghị Python 3.11 hoặc 3.12)
+   - Tải phiên bản Python 3.10 trở lên (khuyến nghị Python 3.11 hoặc 3.12)
    - Chọn file installer cho Windows (ví dụ: `python-3.12.0-amd64.exe`)
 
 2. **Cài đặt Python:**
@@ -174,7 +174,7 @@ Nếu muốn gỡ cài đặt:
 
 Nếu gặp vấn đề trong quá trình cài đặt:
 
-1. Kiểm tra phiên bản Python: `python --version` (cần >= 3.9)
+1. Kiểm tra phiên bản Python: `python --version` (cần >= 3.10)
 2. Kiểm tra pip: `python -m pip --version`
 3. Xem log lỗi chi tiết trong terminal
 4. Đảm bảo kết nối Internet ổn định khi tải packages

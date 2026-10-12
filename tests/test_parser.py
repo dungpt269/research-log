@@ -1,6 +1,7 @@
 """
 Test cho core/log_parser.py
 """
+import os
 import tempfile
 import unittest
 
@@ -125,6 +126,122 @@ class ErrorPropagationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(FileNotFoundError):
                 list(parse_log_file(d + "/does-not-exist.log"))
+
+
+class BlockBoundaryTests(unittest.TestCase):
+    """Các trường hợp biên của block REQUEST/PAYLOAD/RESPONSE (kỳ vọng được lấy từ hành vi của parser trước khi viết lại)"""
+
+    def test_header_on_the_next_line_when_message_is_empty(self):
+        text = (log_line("10:00:00.100", "INFO", "", cls="j.e.api.LoggingFilter") + "\n"
+                f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42\n"
+                "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
+                '{"a": 1}\n'
+                + log_line("10:00:01.000", "INFO", "next") + "\n")
+        entries = parse(text)
+
+        self.assertEqual([e.log_type for e in entries], ["REQUEST", "OTHER"])
+        request = entries[0]
+        self.assertEqual((request.request_id, request.user_id, request.method, request.path),
+                         (RID, "42", "POST", "/api/x"))
+        self.assertIn('{"a": 1}', request.raw_line)
+        self.assertEqual(entries[1].line_number, 7)
+
+    def test_block_is_limited_to_the_first_50_lines_after_the_header(self):
+        body = "\n".join(f"line{i}" for i in range(70))
+        text = (log_line("10:00:00.100", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200") + "\n"
+                + body + "\n" + log_line("10:00:01.000", "INFO", "next") + "\n")
+        entries = parse(text)
+
+        self.assertEqual([e.log_type for e in entries], ["RESPONSE", "OTHER"])
+        self.assertEqual(entries[0].status, 200)
+        self.assertIn("line49", entries[0].message)
+        self.assertNotIn("line50", entries[0].message)
+        self.assertEqual(entries[1].line_number, 72)
+
+    def test_block_ends_at_blank_line_followed_by_a_new_entry(self):
+        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+                "[METHOD]: GET\n[PATH]: /p\n[BODY]:\n\n"
+                + log_line("10:00:01.000", "INFO", "next") + "\n")
+        entries = parse(text)
+
+        self.assertEqual([e.log_type for e in entries], ["REQUEST", "OTHER"])
+        self.assertEqual(entries[1].line_number, 6)
+        self.assertEqual(entries[1].message, "next")
+
+    def test_block_header_without_timestamp_ends_the_current_block(self):
+        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+                "[METHOD]: GET\n"
+                "LOGGING RESPONSE [REQUEST-ID]: x [STATUS]: 200\n"
+                "body\n")
+        entries = parse(text)
+
+        self.assertEqual(len(entries), 1)
+        self.assertNotIn("LOGGING RESPONSE", entries[0].message)
+
+    def test_block_lines_keep_their_text_and_order(self):
+        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+                "[METHOD]: GET\n[PATH]: /p\n[BODY REQUEST]:\n{\"k\": 1}\n")
+        message = parse(text)[0].message
+
+        positions = [message.index(part) for part in ("LOGGING REQUEST", "[METHOD]: GET", "[PATH]: /p", "[BODY REQUEST]:", '{"k": 1}')]
+        self.assertEqual(positions, sorted(positions))
+
+
+class StreamingAndMemoryTests(unittest.TestCase):
+    def test_file_without_trailing_newline(self):
+        entries = parse(log_line("10:00:00.100", "INFO", "a") + "\n" + log_line("10:00:00.200", "INFO", "last"))
+
+        self.assertEqual([e.message for e in entries], ["a", "last"])
+
+    def test_utf8_bom_does_not_hide_the_first_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bom.log")
+            with open(path, "wb") as f:
+                f.write(b"\xef\xbb\xbf" + (log_line("10:00:00.100", "INFO", "first") + "\n").encode("utf-8"))
+            entries = list(parse_log_file(path))
+
+        self.assertEqual([e.message for e in entries], ["first"])
+        self.assertEqual(entries[0].line_number, 1)
+
+    def test_empty_blank_and_junk_files(self):
+        self.assertEqual(parse(""), [])
+        self.assertEqual(parse("\n\n   \n"), [])
+        self.assertEqual(parse("a\nb\nc"), [])
+
+    def test_repeated_strings_share_one_object(self):
+        entries = parse(log_line("10:00:00.100", "INFO", "a") + "\n" + log_line("10:00:00.200", "INFO", "b") + "\n")
+
+        first, second = entries
+        self.assertIsNot(first.message, second.message)
+        for attribute in ("level", "thread", "class_name", "source_file"):
+            self.assertIs(getattr(first, attribute), getattr(second, attribute), attribute)
+
+    def test_block_message_and_raw_line_are_the_same_object(self):
+        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n[METHOD]: GET\n")
+        entry = parse(text)[0]
+
+        self.assertIs(entry.message, entry.raw_line)
+
+    def test_progress_reports_bytes_up_to_the_file_size_and_stop_works(self):
+        with tempfile.TemporaryDirectory() as d:
+            lines = [log_line("10:00:00.%03d" % (i % 1000), "INFO", f"message number {i}") for i in range(50000)]
+            path = write_file(d, "big.log", "\n".join(lines) + "\n")
+            size = os.path.getsize(path)
+
+            reports = []
+            count = sum(1 for _ in parse_log_file(path, progress_callback=lambda read, total: reports.append((read, total))))
+            self.assertEqual(count, 50000)
+            self.assertGreaterEqual(len(reports), 3)
+            self.assertTrue(all(total == size for _, total in reports))
+            reads = [read for read, _ in reports]
+            self.assertEqual(reads, sorted(reads))
+            self.assertLess(reads[0], size)
+            self.assertEqual(reads[-1], size)
+
+            # Yêu cầu dừng: parser phải dừng sớm (ở lần kiểm tra kế tiếp) mà không báo lỗi
+            stopped = sum(1 for _ in parse_log_file(path, should_stop=lambda: True))
+            self.assertLess(stopped, 50000)
+            self.assertGreater(stopped, 0)
 
 
 if __name__ == "__main__":

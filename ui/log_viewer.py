@@ -274,6 +274,9 @@ class LogViewer(QWidget):
         
         # Đặt độ rộng cột
         header = self.table_view.horizontalHeader()
+        # Qt tính độ rộng cột bằng cách gọi data() cho số hàng này (mặc định 1000). Mỗi lần đổi bộ lọc phải tính lại cho
+        # 9 cột nên với giá trị mặc định tốn ~190ms trên main thread, còn 100 hàng đầu thì ~20ms mà độ rộng gần như không đổi.
+        header.setResizeContentsPrecision(100)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)  # Thời gian
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)  # REQUEST-ID
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # Method
@@ -443,17 +446,21 @@ class LogViewer(QWidget):
         # - entries: filtered entries (để xác định grouped entries nào cần hiển thị)
         # - all_entries: tất cả entries (để group đầy đủ tất cả log của mỗi request)
         grouped_entries = group_entries_by_request_id(entries, self.all_entries)
+        self.set_grouped_entries(grouped_entries)
+
+    def set_grouped_entries(self, grouped_entries: List[GroupedLogEntry]):
+        """
+        Hiển thị các nhóm đã được tính sẵn (ví dụ từ thread nền).
+        Chỉ cập nhật model và view nên đủ nhẹ để chạy trên main thread.
+        """
         self.current_grouped_entries = grouped_entries
-        
-        logger.debug(f"LogViewer.set_entries: Setting {len(grouped_entries)} grouped entries from {len(entries)} filtered entries (total: {len(self.all_entries)} all entries)")
+
+        logger.debug("LogViewer.set_grouped_entries: Setting %d grouped entries", len(grouped_entries))
         self.table_model.set_grouped_entries(grouped_entries)
-        
+
         # Scroll to top
         if grouped_entries:
             self.table_view.scrollToTop()
-            logger.debug(f"LogViewer: Scrolled to top, model has {self.table_model.rowCount()} rows")
-        else:
-            logger.debug("LogViewer: No grouped entries to display")
     
     def _on_selection_changed(self):
         """Khi selection thay đổi"""

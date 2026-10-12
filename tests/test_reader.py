@@ -100,5 +100,67 @@ class LogReaderTests(unittest.TestCase):
         self.assertEqual(self.complete_calls, [2])
 
 
+class LogReaderProgressTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        lines = [log_line("10:00:00.%03d" % (i % 1000), "INFO", f"message number {i}") for i in range(60000)]
+        self.big = write_file(self._tmp.name, "big.log", "\n".join(lines) + "\n")
+        self.small = write_file(self._tmp.name, "small.log", log_line("10:00:00.000", "INFO", "x") + "\n")
+
+    def run_reader(self, paths, reader=None, progress=None):
+        reader = reader or LogReader()
+        progress_values, completes = [], []
+        reader.load_files(paths,
+                          progress_callback=progress or (lambda value, message: progress_values.append(value)),
+                          complete_callback=lambda total: completes.append(total))
+        reader._thread.join(timeout=30)
+        self.assertFalse(reader._thread.is_alive())
+        return reader, progress_values, completes
+
+    def test_progress_is_smooth_within_one_big_file_and_monotonic(self):
+        reader, values, completes = self.run_reader([self.big])
+
+        self.assertEqual(completes, [60000])
+        self.assertEqual(values, sorted(values))
+        self.assertEqual(values[-1], 1.0)
+        # Có các mốc ở giữa lúc đang đọc (không chỉ 0 -> 0.95 -> 1.0 như khi tính theo số file)
+        reading = [v for v in values if 0 < v < LogReader.PARSE_PROGRESS_SHARE]
+        self.assertGreaterEqual(len(reading), 2)
+        self.assertLessEqual(max(v for v in values if v < 1.0), LogReader.PARSE_PROGRESS_SHARE)
+
+    def test_progress_counts_bytes_across_several_files(self):
+        reader, values, completes = self.run_reader([self.small, self.big])
+
+        self.assertEqual(completes, [60001])
+        self.assertEqual(values, sorted(values))
+        # Mốc đầu tiên trong file lớn xuất hiện sau 20000/60000 dòng (~1/3 dung lượng). Tính theo byte thì tiến độ
+        # chung xấp xỉ 1/3 phần dành cho việc đọc file, dù file nhỏ đứng trước (nếu tính theo số file sẽ ra ~0.48).
+        self.assertAlmostEqual(values[1], LogReader.PARSE_PROGRESS_SHARE / 3, delta=0.03)
+
+    def test_empty_files_complete_without_dividing_by_zero(self):
+        empty = write_file(self._tmp.name, "empty.log", "")
+        reader, values, completes = self.run_reader([empty])
+
+        self.assertEqual(completes, [0])
+        self.assertEqual(reader.errors, [])
+        self.assertEqual(values[-1], 1.0)
+
+    def test_stop_in_the_middle_of_a_file_ends_early_without_building_indexes(self):
+        reader = LogReader()
+
+        def stop_after_first_progress(value, message):
+            if 0 < value < LogReader.PARSE_PROGRESS_SHARE:
+                reader._stop_event.set()
+
+        reader, values, completes = self.run_reader([self.big], reader, progress=stop_after_first_progress)
+
+        self.assertEqual(len(completes), 1)
+        self.assertLess(reader.total_entries, 60000)
+        self.assertFalse(reader.indexer._built)
+        self.assertEqual(reader.errors, [])
+        self.assertFalse(reader.is_loading)
+
+
 if __name__ == "__main__":
     unittest.main()

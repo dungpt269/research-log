@@ -1,11 +1,13 @@
 """
 Test cho core/log_indexer.py và core/log_filter.py
 """
+import threading
 import unittest
 from datetime import datetime
 
 from core.log_filter import LogFilter
 from core.log_indexer import parse_keyword_terms
+from utils.cancellation import OperationCancelled
 from tests.helpers import build_indexer, line_numbers, make_entry
 
 RID1 = "11111111-aaaa-bbbb-cccc-000000000001"
@@ -213,6 +215,124 @@ class RequestResponseSearchTests(unittest.TestCase):
     def test_response_search_still_finds_text_in_response_body(self):
         self.filter.set_response_search("order failed")
         self.assertEqual(line_numbers(self.filter.apply_filters()), [1, 2, 3])
+
+
+class OnlyWithRequestIdTests(unittest.TestCase):
+    def setUp(self):
+        self.filter = LogFilter(build_indexer([
+            make_entry(1, request_id=RID1, log_type="REQUEST"),
+            make_entry(2),
+            make_entry(3, request_id=RID1, log_type="RESPONSE"),
+            make_entry(4, level="ERROR"),
+        ]))
+
+    def test_off_by_default(self):
+        self.assertFalse(self.filter.only_with_request_id)
+        self.assertEqual(line_numbers(self.filter.apply_filters()), [1, 2, 3, 4])
+
+    def test_hides_entries_without_request_id(self):
+        self.filter.set_only_with_request_id(True)
+        self.assertEqual(line_numbers(self.filter.apply_filters()), [1, 3])
+
+    def test_combines_with_other_filters(self):
+        self.filter.set_only_with_request_id(True)
+        self.filter.set_levels(["ERROR"])
+        self.assertEqual(self.filter.apply_filters(), [])
+
+    def test_clear_filters_turns_it_off(self):
+        self.filter.set_only_with_request_id(True)
+        self.filter.clear_filters()
+        self.assertFalse(self.filter.only_with_request_id)
+
+
+class UserIdFilterTests(unittest.TestCase):
+    def test_returns_every_entry_of_the_requests_of_matching_users(self):
+        indexer = build_indexer([
+            make_entry(1, request_id=RID1, log_type="REQUEST", user_id="42"),
+            make_entry(2, request_id=RID1, message="no user id on this line"),
+            make_entry(3, request_id=RID2, log_type="REQUEST", user_id="7"),
+            make_entry(4, user_id="42"),  # có user_id nhưng không thuộc request nào
+        ])
+        log_filter = LogFilter(indexer)
+
+        log_filter.set_user_id_filter("42")
+        self.assertEqual(line_numbers(log_filter.apply_filters()), [1, 2])
+        log_filter.set_user_id_filter("7")
+        self.assertEqual(line_numbers(log_filter.apply_filters()), [3])
+        log_filter.set_user_id_filter("999")
+        self.assertEqual(log_filter.apply_filters(), [])
+
+
+class ResponseSearchWhitespaceTests(unittest.TestCase):
+    def setUp(self):
+        self.filter = LogFilter(build_indexer([
+            make_entry(1, request_id=RID1, log_type="REQUEST", message="LOGGING REQUEST"),
+            make_entry(2, request_id=RID1, log_type="RESPONSE", status=200,
+                       message='LOGGING RESPONSE\n{"examinationLotId":   62234,\n "Name": "Foo"}'),
+            make_entry(3, request_id=RID2, log_type="REQUEST", message='{"examinationLotId": 62234}'),  # không có response
+        ]))
+
+    def search(self, text):
+        self.filter.set_response_search(text)
+        return line_numbers(self.filter.apply_filters())
+
+    def test_whitespace_differences_are_ignored(self):
+        self.assertEqual(self.search('"examinationLotId": 62234'), [1, 2])
+
+    def test_case_insensitive(self):
+        self.assertEqual(self.search('"NAME": "foo"'), [1, 2])
+
+    def test_text_without_whitespace(self):
+        self.assertEqual(self.search("62234"), [1, 2])
+        self.assertEqual(self.search("nothing-like-this"), [])
+
+    def test_requests_without_a_response_are_not_searched(self):
+        self.assertNotIn(3, self.search("examinationLotId"))
+
+
+class SnapshotAndCancelTests(unittest.TestCase):
+    def setUp(self):
+        self.indexer = build_indexer([make_entry(1, level="INFO"), make_entry(2, level="ERROR", request_id=RID1)])
+        self.filter = LogFilter(self.indexer)
+
+    def test_snapshot_is_independent_of_later_changes(self):
+        self.filter.set_levels(["ERROR"])
+        self.filter.set_method_filter(["GET"])
+        self.filter.set_keyword_search("x")
+        snapshot = self.filter.snapshot()
+
+        self.filter.levels.append("INFO")
+        self.filter.methods.append("POST")
+        self.filter.set_levels(["INFO"])
+        self.filter.set_keyword_search("y")
+
+        self.assertIs(snapshot.indexer, self.indexer)
+        self.assertEqual(snapshot.levels, ["ERROR"])
+        self.assertEqual(snapshot.methods, ["GET"])
+        self.assertEqual(snapshot.keyword_search, "x")
+
+    def test_snapshot_keeps_none_levels(self):
+        self.assertIsNone(self.filter.snapshot().levels)
+
+    def test_snapshot_gives_the_same_results(self):
+        self.filter.set_levels(["ERROR"])
+        self.assertEqual(line_numbers(self.filter.snapshot().apply_filters()), line_numbers(self.filter.apply_filters()))
+
+    def test_cancelled_filter_raises(self):
+        event = threading.Event()
+        event.set()
+        for setup in (lambda f: None,
+                      lambda f: f.set_response_search("x"),
+                      lambda f: f.set_request_search("x"),
+                      lambda f: f.set_user_id_filter("1")):
+            log_filter = LogFilter(self.indexer)
+            setup(log_filter)
+            with self.assertRaises(OperationCancelled):
+                log_filter.apply_filters(event)
+
+    def test_not_cancelled_event_does_not_change_results(self):
+        self.filter.set_levels(["ERROR"])
+        self.assertEqual(line_numbers(self.filter.apply_filters(threading.Event())), [2])
 
 
 if __name__ == "__main__":

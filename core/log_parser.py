@@ -1,14 +1,33 @@
 """
 Parser để phân tích log entries từ file Spring Boot
 """
+import os
 import re
+import sys
+from collections import deque
 from datetime import datetime
-from typing import List, Optional, Iterator
+from pathlib import Path
+from typing import Callable, Deque, Iterator, List, Optional
 
 from models.log_entry import LogEntry
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+_intern = sys.intern
+
+# Phần timestamp dạng "YYYY-MM-DD HH:MM:SS.mmm", mỗi thành phần là một group để dựng datetime không cần strptime
+_TIMESTAMP_PATTERN = r'(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})'
+
+# Dòng log chuẩn Spring Boot, ví dụ:
+# 2025-12-18 00:00:00.000  INFO 27517 --- [pool-4-thread-1] j.e.apiserver.schedule.Batch008Schedule  : Batch B008 Schedule start check = true
+_LOG_LINE_RE = re.compile(
+    r'^' + _TIMESTAMP_PATTERN + r'\s+(\w+)\s+(\d+)\s+---\s+\[([^\]]+)\]\s+([^\s:]+(?:\.[^\s:]+)*)\s*:\s*(.*)$'
+)
+# Dòng không có class name (chỉ có message sau thread)
+_LOG_LINE_SIMPLE_RE = re.compile(
+    r'^' + _TIMESTAMP_PATTERN + r'\s+(\w+)\s+(\d+)\s+---\s+\[([^\]]+)\]\s+(.*)$'
+)
 
 # Dòng mở đầu một log entry mới: "<timestamp> LEVEL PID --- [thread] ..."
 # Mọi dòng không khớp pattern này (stack trace, "Caused by:", message nhiều dòng...) là phần nối tiếp
@@ -16,29 +35,45 @@ logger = get_logger(__name__)
 _ENTRY_START_RE = re.compile(
     r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+\w+\s+\d+\s+---\s+\[[^\]]+\]'
 )
+# Dòng bắt đầu bằng timestamp (dùng để xác định điểm kết thúc của block REQUEST/PAYLOAD/RESPONSE)
+_TIMESTAMP_PREFIX_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}')
+
+_REQUEST_ID_BRACKET_RE = re.compile(r'\[REQUEST-ID\]:\s*([a-f0-9\-]+)', re.IGNORECASE)
+_REQUEST_ID_DREAM_RE = re.compile(r'DREAM\s+-\s+([a-f0-9\-]+)', re.IGNORECASE)
+_USER_ID_RE = re.compile(r'\[USER-ID\]:\s*(\d+)', re.IGNORECASE)
+_STATUS_RE = re.compile(r'\[STATUS\]:\s*(\d+)')
+_METHOD_RE = re.compile(r'\[METHOD\]:\s*(\w+)')
+_PATH_RE = re.compile(r'\[PATH\]:\s*([^\s]+)')
+
+_BLOCK_HEADERS = ('LOGGING REQUEST', 'LOGGING PAYLOAD', 'LOGGING RESPONSE')
+_BLOCK_LOG_TYPES = ('REQUEST', 'PAYLOAD', 'RESPONSE')
+_MAX_BLOCK_LINES = 50
+
+# Cứ mỗi bấy nhiêu dòng thì báo tiến độ / kiểm tra yêu cầu dừng
+_CHECK_EVERY_LINES = 20000
 
 
 def extract_request_id(line: str) -> Optional[str]:
     """Trích xuất REQUEST-ID từ dòng log"""
     # Pattern: [REQUEST-ID]: <uuid>
-    match = re.search(r'\[REQUEST-ID\]:\s*([a-f0-9\-]+)', line, re.IGNORECASE)
+    match = _REQUEST_ID_BRACKET_RE.search(line)
     if match:
         return match.group(1)
-    
+
     # Pattern: DREAM - <uuid>
-    match = re.search(r'DREAM\s+-\s+([a-f0-9\-]+)', line, re.IGNORECASE)
+    match = _REQUEST_ID_DREAM_RE.search(line)
     if match:
         return match.group(1)
-    
+
     return None
 
 
 def extract_user_id(line: str) -> Optional[str]:
     """Trích xuất USER-ID từ dòng log"""
     # Pattern: [USER-ID]: <number>
-    match = re.search(r'\[USER-ID\]:\s*(\d+)', line, re.IGNORECASE)
+    match = _USER_ID_RE.search(line)
     if match:
-        return match.group(1)
+        return _intern(match.group(1))
     return None
 
 
@@ -50,45 +85,36 @@ def parse_log_line(line: str, line_number: int) -> Optional[LogEntry]:
     line = line.rstrip('\n')
     if not line.strip():
         return None
-    
-    # Pattern cho dòng log chuẩn Spring Boot
-    # 2025-12-18 00:00:00.000  INFO 27517 --- [pool-4-thread-1] j.e.apiserver.schedule.Batch008Schedule  : Batch B008 Schedule start check = true
-    pattern = r'^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\w+)\s+(\d+)\s+---\s+\[([^\]]+)\]\s+([^\s:]+(?:\.[^\s:]+)*)\s*:\s*(.*)$'
-    
-    match = re.match(pattern, line)
-    if not match:
-        # Có thể là dòng tiếp theo của log entry trước đó (multi-line)
-        # Hoặc là dòng trong block LOGGING REQUEST/RESPONSE
-        # Hoặc dòng không có class name (chỉ có message sau :)
-        # Thử pattern đơn giản hơn
-        pattern_simple = r'^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\w+)\s+(\d+)\s+---\s+\[([^\]]+)\]\s+(.*)$'
-        match = re.match(pattern_simple, line)
+
+    match = _LOG_LINE_RE.match(line)
+    if match:
+        year, month, day, hour, minute, second, millis, level, _pid, thread, class_name, message = match.groups()
+    else:
+        # Có thể là dòng không có class name (chỉ có message sau thread)
+        match = _LOG_LINE_SIMPLE_RE.match(line)
         if not match:
             return None
-        else:
-            timestamp_str, level, pid, thread, message = match.groups()
-            class_name = "Unknown"
-    else:
-        timestamp_str, level, pid, thread, class_name, message = match.groups()
-    
+        year, month, day, hour, minute, second, millis, level, _pid, thread, message = match.groups()
+        class_name = "Unknown"
+
     try:
-        timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S.%f')
+        timestamp = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second), int(millis) * 1000)
     except ValueError:
-        # Fallback nếu format không đúng
+        # Fallback nếu ngày giờ không hợp lệ (ví dụ tháng 13)
         timestamp = datetime.now()
-    
+
     # Xác định log_type
     log_type = 'OTHER'
     request_id = None
     path = None
     method = None
     status = None
-    
+
     # Kiểm tra các loại log đặc biệt
     if 'LOGGING REQUEST' in line:
         log_type = 'REQUEST'
         request_id = extract_request_id(line)
-        # Tìm METHOD và PATH trong các dòng tiếp theo (sẽ được xử lý trong block parser)
+        # METHOD và PATH nằm trong các dòng tiếp theo (được xử lý khi đọc block)
     elif 'LOGGING PAYLOAD' in line:
         log_type = 'PAYLOAD'
         request_id = extract_request_id(line)
@@ -96,7 +122,7 @@ def parse_log_line(line: str, line_number: int) -> Optional[LogEntry]:
         log_type = 'RESPONSE'
         request_id = extract_request_id(line)
         # Tìm STATUS
-        status_match = re.search(r'\[STATUS\]:\s*(\d+)', line)
+        status_match = _STATUS_RE.search(line)
         if status_match:
             try:
                 status = int(status_match.group(1))
@@ -105,27 +131,28 @@ def parse_log_line(line: str, line_number: int) -> Optional[LogEntry]:
     elif 'DREAM' in line:
         log_type = 'DREAM'
         request_id = extract_request_id(line)
-    
+
     # Tìm METHOD và PATH trong message
     if '[METHOD]:' in message:
-        method_match = re.search(r'\[METHOD\]:\s*(\w+)', message)
+        method_match = _METHOD_RE.search(message)
         if method_match:
-            method = method_match.group(1)
-    
+            method = _intern(method_match.group(1))
+
     if '[PATH]:' in message:
-        path_match = re.search(r'\[PATH\]:\s*([^\s]+)', message)
+        path_match = _PATH_RE.search(message)
         if path_match:
-            path = path_match.group(1)
-    
+            path = _intern(path_match.group(1))
+
     # Tìm USER-ID
     user_id = extract_user_id(line)
-    
+
+    # Các giá trị lặp lại rất nhiều lần được intern để cả triệu entry dùng chung một object chuỗi
     return LogEntry(
         line_number=line_number,
         timestamp=timestamp,
-        level=level,
-        thread=thread,
-        class_name=class_name,
+        level=_intern(level),
+        thread=_intern(thread),
+        class_name=_intern(class_name),
         message=message,
         request_id=request_id,
         user_id=user_id,
@@ -137,124 +164,148 @@ def parse_log_line(line: str, line_number: int) -> Optional[LogEntry]:
     )
 
 
-def parse_log_block(lines: List[str], start_idx: int, source_file: str = None) -> tuple[Optional[LogEntry], int]:
+class _LineReader:
+    """Đọc lần lượt từng dòng, cho phép xem trước (peek) các dòng kế tiếp mà không tiêu thụ chúng"""
+
+    def __init__(self, lines: Iterator[str]):
+        self._lines = lines
+        self._buffer: Deque[str] = deque()
+        self.line_count = 0  # Số dòng đã tiêu thụ
+
+    def peek(self, offset: int = 0) -> Optional[str]:
+        """Xem dòng thứ offset kể từ dòng hiện tại (0 = dòng kế tiếp sẽ được đọc). None nếu hết file."""
+        while len(self._buffer) <= offset:
+            line = next(self._lines, None)
+            if line is None:
+                return None
+            self._buffer.append(line)
+        return self._buffer[offset]
+
+    def next_line(self) -> Optional[str]:
+        """Tiêu thụ và trả về dòng hiện tại. None nếu hết file."""
+        if self.peek() is None:
+            return None
+        self.line_count += 1
+        return self._buffer.popleft()
+
+
+def _has_block_header(line: str) -> bool:
+    return 'LOGGING REQUEST' in line or 'LOGGING PAYLOAD' in line or 'LOGGING RESPONSE' in line
+
+
+def _read_entry(reader: _LineReader, source_file: Optional[str] = None) -> Optional[LogEntry]:
     """
-    Phân tích một block log (có thể là multi-line)
-    Trả về (LogEntry, end_index)
+    Đọc một log entry (có thể gồm nhiều dòng) từ reader.
+    Trả về None nếu dòng hiện tại không phải dòng log hợp lệ (dòng đó vẫn được tiêu thụ),
+    hoặc nếu đã hết file.
     """
-    if start_idx >= len(lines):
-        return None, start_idx
-    
     # Bỏ qua dòng trống
-    while start_idx < len(lines) and not lines[start_idx].strip():
-        start_idx += 1
-    
-    if start_idx >= len(lines):
-        return None, start_idx
-    
-    # Thử parse dòng đầu tiên
-    entry = parse_log_line(lines[start_idx], start_idx + 1)
-    
-    # Gán source_file nếu có
-    if entry and source_file:
-        entry.source_file = source_file
-    
+    while True:
+        line = reader.peek()
+        if line is None:
+            return None
+        if line.strip():
+            break
+        reader.next_line()
+
+    line_number = reader.line_count + 1
+    first_line = reader.next_line()
+    entry = parse_log_line(first_line, line_number)
     if entry is None:
-        # Không phải dòng log chuẩn, có thể là dòng trong block hoặc dòng không hợp lệ
-        # Skip dòng này và tiếp tục
-        return None, start_idx + 1
-    
-    # Kiểm tra nếu message rỗng hoặc chỉ có whitespace, có thể LOGGING REQUEST nằm ở dòng tiếp theo
-    if not entry.message.strip() and start_idx + 1 < len(lines):
-        next_line = lines[start_idx + 1].strip()
-        if 'LOGGING REQUEST' in next_line:
-            entry.log_type = 'REQUEST'
-            entry.request_id = extract_request_id(next_line)
-        elif 'LOGGING PAYLOAD' in next_line:
-            entry.log_type = 'PAYLOAD'
-            entry.request_id = extract_request_id(next_line)
-        elif 'LOGGING RESPONSE' in next_line:
-            entry.log_type = 'RESPONSE'
-            entry.request_id = extract_request_id(next_line)
-    
-    # Nếu là block LOGGING REQUEST/PAYLOAD/RESPONSE, đọc thêm các dòng
-    if entry.log_type in ['REQUEST', 'PAYLOAD', 'RESPONSE']:
-        # Đọc block cho đến khi gặp dòng trống hoặc dòng log mới
-        block_lines = [lines[start_idx]]
-        i = start_idx + 1
-        
-        # Nếu message rỗng, dòng tiếp theo có thể là LOGGING REQUEST header
-        if not entry.message.strip() and i < len(lines):
-            next_line = lines[i]
-            if 'LOGGING REQUEST' in next_line or 'LOGGING PAYLOAD' in next_line or 'LOGGING RESPONSE' in next_line:
-                block_lines.append(next_line)
-                i += 1
-        
-        while i < len(lines):
-            line = lines[i]
+        # Không phải dòng log chuẩn (dòng rác, hoặc phần nối tiếp không thuộc entry nào) -> bỏ qua
+        return None
+
+    if source_file:
+        entry.source_file = source_file
+
+    # Message rỗng: header LOGGING REQUEST/PAYLOAD/RESPONSE có thể nằm ở dòng tiếp theo
+    if not entry.message.strip():
+        next_line = reader.peek()
+        if next_line is not None:
+            next_line = next_line.strip()
+            if 'LOGGING REQUEST' in next_line:
+                entry.log_type = 'REQUEST'
+                entry.request_id = extract_request_id(next_line)
+            elif 'LOGGING PAYLOAD' in next_line:
+                entry.log_type = 'PAYLOAD'
+                entry.request_id = extract_request_id(next_line)
+            elif 'LOGGING RESPONSE' in next_line:
+                entry.log_type = 'RESPONSE'
+                entry.request_id = extract_request_id(next_line)
+
+    # Block LOGGING REQUEST/PAYLOAD/RESPONSE: đọc thêm các dòng của block
+    if entry.log_type in _BLOCK_LOG_TYPES:
+        block_lines = [first_line]
+
+        # Nếu message rỗng, dòng tiếp theo có thể là header của block
+        if not entry.message.strip():
+            next_line = reader.peek()
+            if next_line is not None and _has_block_header(next_line):
+                block_lines.append(reader.next_line())
+
+        # Đọc cho đến khi gặp dòng log mới (có timestamp), block mới, hoặc hết block
+        while True:
+            line = reader.peek()
+            if line is None:
+                break
             # Dừng nếu gặp dòng log mới (có timestamp)
-            if re.match(r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}', line):
+            if _TIMESTAMP_PREFIX_RE.match(line):
                 break
-            # Dừng nếu gặp block mới (nhưng không phải dòng đầu tiên của block hiện tại)
-            if i > start_idx + 1 and ('LOGGING REQUEST' in line or 'LOGGING PAYLOAD' in line or 'LOGGING RESPONSE' in line):
+            # Dừng nếu gặp block mới (nhưng không phải dòng đầu tiên ngay sau dòng đầu của entry)
+            if reader.line_count > line_number and _has_block_header(line):
                 break
-            # Dừng nếu gặp dòng trống và đã đọc ít nhất 3 dòng
+            # Dừng nếu gặp dòng trống và đã đọc ít nhất 3 dòng, mà dòng sau đó là log mới
             if not line.strip() and len(block_lines) >= 3:
-                # Kiểm tra xem dòng tiếp theo có phải là log mới không
-                if i + 1 < len(lines) and re.match(r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}', lines[i + 1]):
+                following = reader.peek(1)
+                if following is not None and _TIMESTAMP_PREFIX_RE.match(following):
                     break
-            
-            block_lines.append(line)
-            i += 1
-            
+
+            block_lines.append(reader.next_line())
+
             # Giới hạn độ dài block
-            if len(block_lines) > 50:
+            if len(block_lines) > _MAX_BLOCK_LINES:
                 break
-        
-        # Cập nhật message với toàn bộ block
-        entry.message = '\n'.join(block_lines)
-        entry.raw_line = '\n'.join(block_lines)
-        
-        # Trích xuất thông tin từ block
+
+        # message và raw_line của block giống hệt nhau nên dùng chung một object chuỗi
         block_text = '\n'.join(block_lines)
-        
-        # Tìm REQUEST-ID
+        entry.message = block_text
+        entry.raw_line = block_text
+
+        # Trích xuất thông tin từ block
         if not entry.request_id:
             entry.request_id = extract_request_id(block_text)
-        
-        # Tìm METHOD
+
         if not entry.method:
-            method_match = re.search(r'\[METHOD\]:\s*(\w+)', block_text)
+            method_match = _METHOD_RE.search(block_text)
             if method_match:
-                entry.method = method_match.group(1)
-        
-        # Tìm PATH
+                entry.method = _intern(method_match.group(1))
+
         if not entry.path:
-            path_match = re.search(r'\[PATH\]:\s*([^\s]+)', block_text)
+            path_match = _PATH_RE.search(block_text)
             if path_match:
-                entry.path = path_match.group(1)
-        
-        # Tìm USER-ID
+                entry.path = _intern(path_match.group(1))
+
         if not entry.user_id:
             entry.user_id = extract_user_id(block_text)
-        
+
         # Tìm STATUS cho RESPONSE
         if entry.log_type == 'RESPONSE' and not entry.status:
-            status_match = re.search(r'\[STATUS\]:\s*(\d+)', block_text)
+            status_match = _STATUS_RE.search(block_text)
             if status_match:
                 try:
                     entry.status = int(status_match.group(1))
                 except ValueError:
                     pass
-        
-        return entry, i
+
+        return entry
 
     # Entry thường: gom các dòng nối tiếp (stack trace, message nhiều dòng) cho đến khi gặp entry mới
-    i = start_idx + 1
-    continuation_lines = []
-    while i < len(lines) and not _ENTRY_START_RE.match(lines[i]):
-        continuation_lines.append(lines[i].rstrip('\r\n'))
-        i += 1
+    continuation_lines: List[str] = []
+    while True:
+        line = reader.peek()
+        if line is None or _ENTRY_START_RE.match(line):
+            break
+        continuation_lines.append(reader.next_line().rstrip('\r\n'))
 
     # Bỏ các dòng trống ở cuối (dòng trống ở giữa stack trace vẫn được giữ)
     while continuation_lines and not continuation_lines[-1].strip():
@@ -265,37 +316,57 @@ def parse_log_block(lines: List[str], start_idx: int, source_file: str = None) -
         entry.message += suffix
         entry.raw_line += suffix
 
-    return entry, i
+    return entry
 
 
-def parse_log_file(file_path: str) -> Iterator[LogEntry]:
+def parse_log_file(file_path: str,
+                   progress_callback: Optional[Callable[[int, int], None]] = None,
+                   should_stop: Optional[Callable[[], bool]] = None) -> Iterator[LogEntry]:
     """
-    Parse file log và trả về iterator của LogEntry
-    Sử dụng generator để không load toàn bộ vào memory
+    Parse file log và trả về iterator của LogEntry.
+    File được đọc từng dòng nên không phải nạp toàn bộ nội dung vào bộ nhớ.
+
+    Args:
+        file_path: Đường dẫn file log
+        progress_callback: Được gọi định kỳ với (số byte đã đọc, tổng số byte của file)
+        should_stop: Được gọi định kỳ; nếu trả về True thì dừng đọc sớm (các entry đã yield vẫn hợp lệ)
+
+    Raises:
+        OSError: Không mở/đọc được file
     """
     try:
-        from pathlib import Path
         source_file = Path(file_path).name  # Chỉ lấy tên file, không lấy đường dẫn đầy đủ
-        
-        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            lines = f.readlines()
-        
-        i = 0
-        parsed_count = 0
-        skipped_count = 0
-        while i < len(lines):
-            entry, next_idx = parse_log_block(lines, i, source_file)
-            if entry:
-                yield entry
-                parsed_count += 1
-            else:
-                skipped_count += 1
-            i = next_idx
-        
+        total_bytes = os.path.getsize(file_path)
+
+        # utf-8-sig: bỏ BOM ở đầu file (nếu có) để dòng đầu tiên vẫn được nhận diện
+        with open(file_path, 'r', encoding='utf-8-sig', errors='ignore') as f:
+            reader = _LineReader(iter(f))
+            parsed_count = 0
+            skipped_count = 0
+            next_check = _CHECK_EVERY_LINES
+
+            while reader.peek() is not None:
+                entry = _read_entry(reader, source_file)
+                if entry is not None:
+                    yield entry
+                    parsed_count += 1
+                else:
+                    skipped_count += 1
+
+                if reader.line_count >= next_check:
+                    next_check = reader.line_count + _CHECK_EVERY_LINES
+                    if should_stop is not None and should_stop():
+                        return
+                    if progress_callback is not None:
+                        progress_callback(f.buffer.tell(), total_bytes)
+
+            if progress_callback is not None:
+                progress_callback(total_bytes, total_bytes)
+
         # Debug output (chỉ in khi parse xong file)
         if parsed_count > 0 or skipped_count > 1000:
-            logger.debug(f"Parsed {parsed_count} entries, skipped {skipped_count} lines from {file_path}")
-            
+            logger.debug("Parsed %d entries, skipped %d lines from %s", parsed_count, skipped_count, file_path)
+
     except Exception as e:
         logger.error(f"Lỗi khi parse file {file_path}: {e}", exc_info=True)
         # Ném lại để nơi gọi (LogReader) biết file này lỗi và báo cho người dùng
@@ -308,4 +379,3 @@ def parse_log_files(file_paths: List[str]) -> Iterator[LogEntry]:
     """
     for file_path in file_paths:
         yield from parse_log_file(file_path)
-

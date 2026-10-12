@@ -153,15 +153,11 @@ class LogIndexer:
         
         result = set()
         path_pattern_lower = path_pattern.lower()
-        # Debug
-        logger.debug(f"Searching for pattern '{path_pattern}'")
-        logger.debug(f"Available paths in index: {list(self.path_index.keys())[:10]}")
         for path, indices in self.path_index.items():
             if path_pattern_lower in path.lower():
                 result.update(indices)
-                logger.debug(f"Found match '{path}' with {len(indices)} entries")
-        
-        logger.debug(f"Total matches: {len(result)} entries")
+
+        logger.debug("Path pattern %r matched %d entries", path_pattern, len(result))
         return result
     
     def get_entries_by_method(self, method_pattern: str) -> Set[int]:

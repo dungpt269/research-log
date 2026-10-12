@@ -4,7 +4,6 @@ Test cho phần giao diện (chạy Qt ở chế độ offscreen, không hiện 
 import logging
 import os
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -15,7 +14,7 @@ try:
 except ImportError:  # pragma: no cover
     QApplication = None
 
-from tests.helpers import log_line, make_entry, write_file
+from tests.helpers import log_line, make_entry, wait_until, write_file
 
 RID = "11111111-aaaa-bbbb-cccc-000000000001"
 
@@ -120,16 +119,13 @@ class MainWindowTests(UiTestCase):
 
             with mock.patch.object(QMessageBox, "warning") as warning:
                 self.window._load_files([good, missing])
-                deadline = time.monotonic() + 15
-                while not warning.called and time.monotonic() < deadline:
-                    self.app.processEvents()
-                    time.sleep(0.01)
-                self.app.processEvents()
+                self.assertTrue(wait_until(lambda: warning.called, app=self.app), "không có hộp thoại báo lỗi")
+                # Lọc/nhóm chạy ở thread nền nên kết quả về sau một chút
+                self.assertTrue(wait_until(lambda: self.window.log_viewer.table_model.rowCount() == 2, app=self.app))
 
         warning.assert_called_once()
         self.assertIn("missing.log", warning.call_args.args[2])
         self.assertTrue(self.window.progress_bar.isHidden(), "progress bar không được kẹt khi có file lỗi")
-        self.assertEqual(self.window.log_viewer.table_model.rowCount(), 2)  # dữ liệu của file đọc được vẫn hiển thị
 
     def test_load_errors_are_shown_to_the_user(self):
         with mock.patch.object(QMessageBox, "warning") as warning:
@@ -163,6 +159,138 @@ class UncaughtExceptionHookTests(UiTestCase):
             main._handle_uncaught_exception(ValueError, ValueError("again"), None)
 
         message_box.assert_not_called()
+
+
+class FilterPanelTests(UiTestCase):
+    def test_hide_no_request_id_checkbox_updates_the_filter_and_notifies(self):
+        from core.log_filter import LogFilter
+        from ui.filter_panel import FilterPanel
+        from tests.helpers import build_indexer
+
+        panel = FilterPanel()
+        log_filter = LogFilter(build_indexer([make_entry(1)]))
+        panel.set_filter(log_filter)
+        changes = []
+        panel.filter_changed.connect(lambda: changes.append(True))
+
+        self.assertFalse(panel.hide_no_request_id_checkbox.isChecked(), "mặc định phải tắt để giữ nguyên hành vi cũ")
+        panel.hide_no_request_id_checkbox.setChecked(True)
+
+        self.assertTrue(log_filter.only_with_request_id)
+        self.assertTrue(changes)
+
+        panel.clear_filters()
+        self.assertFalse(panel.hide_no_request_id_checkbox.isChecked())
+        self.assertFalse(log_filter.only_with_request_id)
+
+
+class MainWindowFilteringTests(UiTestCase):
+    """Đường lọc đầy đủ: bộ lọc trên panel -> thread nền -> bảng và thanh trạng thái"""
+
+    def setUp(self):
+        from ui.main_window import MainWindow
+        self.window = MainWindow()
+        self.addCleanup(self.window.filter_runner.cancel, True)
+        self.table = self.window.log_viewer.table_model
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.log = write_file(self._tmp.name, "app.log", (
+            log_line("10:00:00.000", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
+                     cls="j.e.api.LoggingFilter") + "\n[METHOD]: GET\n[PATH]: /p\n"
+            + log_line("10:00:00.500", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
+                       cls="j.e.api.LoggingFilter") + "\n"
+            + log_line("10:00:01.000", "INFO", "plain one") + "\n"
+            + log_line("10:00:02.000", "ERROR", "plain two") + "\n"))
+
+    def load(self, path=None):
+        self.window._load_files([path or self.log])
+        self.assertTrue(wait_until(lambda: self.table.rowCount() > 0, app=self.app), "không có dữ liệu sau khi load")
+
+    def rows(self, expected):
+        return wait_until(lambda: self.table.rowCount() == expected, app=self.app)
+
+    def status(self):
+        return self.window.status_label.text()
+
+    def test_load_shows_every_group_and_the_counts(self):
+        self.load()
+
+        self.assertTrue(self.rows(3))  # 1 request (2 dòng) + 2 dòng không có REQUEST-ID
+        self.assertTrue(wait_until(lambda: "Nhóm: 3" in self.status(), app=self.app), self.status())
+        self.assertIn("Tổng: 4 entries", self.status())
+        self.assertIn("Đã lọc: 4 entries", self.status())
+
+    def test_hide_lines_without_request_id_end_to_end(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+
+        self.window.filter_panel.hide_no_request_id_checkbox.setChecked(True)
+        self.assertTrue(self.rows(1))
+        self.assertTrue(wait_until(lambda: "Đã lọc: 2 entries" in self.status(), app=self.app), self.status())
+
+        self.window.filter_panel.hide_no_request_id_checkbox.setChecked(False)
+        self.assertTrue(self.rows(3))
+
+    def test_level_filter_runs_in_background_and_updates_the_table(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+
+        for checkbox in self.window.filter_panel.level_checkboxes.values():
+            checkbox.setChecked(False)
+
+        self.assertTrue(self.rows(0))
+        self.assertTrue(wait_until(lambda: "Đã lọc: 0 entries" in self.status(), app=self.app), self.status())
+
+    def test_stale_results_are_ignored(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+        runner = self.window.filter_runner
+
+        self.window._on_filter_finished(runner.generation - 1, 0, [])
+
+        self.assertEqual(self.table.rowCount(), 3)
+
+    def test_filter_failure_is_shown_in_the_status_bar_but_stale_failures_are_not(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+        wait_until(lambda: "Nhóm: 3" in self.status(), app=self.app)
+        runner = self.window.filter_runner
+
+        self.window._on_filter_failed(runner.generation - 1, "old failure")
+        self.assertNotIn("old failure", self.status())
+
+        self.window._on_filter_failed(runner.generation, "boom")
+        self.assertEqual(self.status(), "Lỗi khi lọc: boom")
+
+    def test_changing_filters_before_any_file_is_loaded_does_nothing(self):
+        generation = self.window.filter_runner.generation
+
+        self.window.filter_panel.hide_no_request_id_checkbox.setChecked(True)
+        self.window._apply_filters()
+
+        self.assertEqual(self.window.filter_runner.generation, generation)
+        self.assertFalse(self.window.filter_runner.is_running)
+
+    def test_clear_data_empties_the_table(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            self.window._clear_data()
+
+        self.assertTrue(self.rows(0))
+        self.assertEqual(self.status(), "Đã xóa dữ liệu")
+
+    def test_loading_another_file_replaces_the_data(self):
+        self.load()
+        self.assertTrue(self.rows(3))
+        other = write_file(self._tmp.name, "other.log", log_line("11:00:00.000", "INFO", "only line") + "\n")
+
+        self.window._load_files([other])
+
+        self.assertTrue(wait_until(lambda: self.table.rowCount() == 1 and "Tổng: 1 entries" in self.status(), app=self.app),
+                        self.status())
 
 
 if __name__ == "__main__":
