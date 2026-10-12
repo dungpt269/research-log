@@ -8,7 +8,6 @@ from pathlib import Path
 
 from core.log_parser import parse_log_file
 from core.log_indexer import LogIndexer
-from models.log_entry import LogEntry
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -23,7 +22,6 @@ class LogReader:
     def __init__(self):
         self.indexer = LogIndexer()
         self.is_loading = False
-        self.load_progress = 0.0  # 0.0 - 1.0
         self.loaded_files: List[str] = []
         self.total_entries = 0
         self.errors: List[str] = []  # Lỗi phát sinh ở lần load gần nhất (mỗi phần tử là một thông báo)
@@ -33,12 +31,10 @@ class LogReader:
         self._stop_event = threading.Event()
         self._progress_callback: Optional[Callable[[float, str], None]] = None
         self._complete_callback: Optional[Callable[[int], None]] = None
-        self._qt_app = None  # Để sử dụng QMetaObject.invokeMethod
     
     def load_files(self, file_paths: List[str], 
                    progress_callback: Optional[Callable[[float, str], None]] = None,
-                   complete_callback: Optional[Callable[[int], None]] = None,
-                   qt_app=None):
+                   complete_callback: Optional[Callable[[int], None]] = None):
         """
         Load files trong background thread
         
@@ -46,14 +42,12 @@ class LogReader:
             file_paths: Danh sách đường dẫn file log
             progress_callback: Callback để update progress (progress: float, message: str) -> None
             complete_callback: Callback khi hoàn thành (total_entries: int) -> None
-            qt_app: QApplication instance để đảm bảo thread safety
         """
         if self.is_loading:
             return
         
         self._progress_callback = progress_callback
         self._complete_callback = complete_callback
-        self._qt_app = qt_app
         self._stop_event.clear()
         # Bật cờ ngay tại đây (không đợi trong thread) để hai lần gọi liên tiếp không cùng lọt qua check ở trên
         self.is_loading = True
@@ -172,5 +166,4 @@ class LogReader:
         self.loaded_files.clear()
         self.errors.clear()
         self.total_entries = 0
-        self.load_progress = 0.0
 

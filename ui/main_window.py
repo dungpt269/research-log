@@ -1,15 +1,16 @@
 """
 Cửa sổ chính của ứng dụng
 """
-from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout,
                              QToolBar, QStatusBar, QFileDialog, QMessageBox,
                              QSplitter, QProgressBar, QLabel)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QMetaObject, Q_ARG, pyqtSlot
-from PyQt6.QtGui import QAction, QIcon
+from PyQt6.QtCore import Qt, QMetaObject, Q_ARG, pyqtSlot
+from PyQt6.QtGui import QAction
 from typing import List
 from ui.filter_panel import FilterPanel
 from ui.filter_runner import FilterRunner
 from ui.log_viewer import LogViewer
+from core.exporter import export_entries
 from core.log_reader import LogReader
 from core.log_filter import LogFilter
 from utils.logger import get_logger
@@ -60,8 +61,8 @@ class MainWindow(QMainWindow):
         self.log_viewer = LogViewer()
         splitter.addWidget(self.log_viewer)
         
-        # Set splitter proportions (30% filter, 70% viewer)
-        splitter.setSizes([300, 1100])
+        # Độ rộng khởi động: panel lọc 460px, khung xem log 935px (các số lớn hơn một chút vì splitter trừ đi tay nắm kéo)
+        splitter.setSizes([462, 940])
         
         # Toolbar
         self._setup_toolbar()
@@ -118,10 +119,6 @@ class MainWindow(QMainWindow):
         # Kết quả lọc từ thread nền (slot là method của QObject nên được gọi trong main thread)
         self.filter_runner.finished.connect(self._on_filter_finished)
         self.filter_runner.failed.connect(self._on_filter_failed)
-        
-        # Log reader callbacks
-        self.log_reader._progress_callback = self._on_load_progress
-        self.log_reader._complete_callback = self._on_load_complete
     
     def _open_files(self):
         """Mở dialog để chọn files"""
@@ -145,89 +142,50 @@ class MainWindow(QMainWindow):
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
         
-        # Load files trong background
-        # Truyền QApplication để đảm bảo thread safety
-        from PyQt6.QtWidgets import QApplication
-        qt_app = QApplication.instance()
-        
+        # Load files trong background; các callback tự chuyển sang main thread bằng QMetaObject.invokeMethod
         self.log_reader.load_files(
             file_paths,
             progress_callback=self._on_load_progress,
-            complete_callback=self._on_load_complete,
-            qt_app=qt_app
+            complete_callback=self._on_load_complete
         )
+    
+    @staticmethod
+    def _invoke_in_main_thread(target, method: str, *args):
+        """Gọi slot/method của widget trong main thread (an toàn khi gọi từ thread nền)"""
+        QMetaObject.invokeMethod(target, method, Qt.ConnectionType.QueuedConnection, *args)
     
     def _on_load_progress(self, progress: float, message: str):
-        """Callback khi có progress - đảm bảo thread safety"""
-        # Sử dụng QMetaObject để đảm bảo thao tác UI được thực hiện trong main thread
-        QMetaObject.invokeMethod(
-            self.progress_bar, "setValue",
-            Qt.ConnectionType.QueuedConnection,
-            Q_ARG(int, int(progress * 100))
-        )
-        QMetaObject.invokeMethod(
-            self.status_label, "setText",
-            Qt.ConnectionType.QueuedConnection,
-            Q_ARG(str, message)
-        )
+        """Callback khi có progress (được gọi từ thread nền)"""
+        self._invoke_in_main_thread(self.progress_bar, "setValue", Q_ARG(int, int(progress * 100)))
+        self._invoke_in_main_thread(self.status_label, "setText", Q_ARG(str, message))
     
     def _on_load_complete(self, total_entries: int):
-        """Callback khi load xong - đảm bảo thread safety"""
+        """Callback khi load xong (được gọi từ thread nền)"""
         logger.info(f"_on_load_complete: Called with {total_entries} entries")
-        # Sử dụng QMetaObject để đảm bảo thao tác UI được thực hiện trong main thread
-        QMetaObject.invokeMethod(
-            self.progress_bar, "setVisible",
-            Qt.ConnectionType.QueuedConnection,
-            Q_ARG(bool, False)
-        )
+        self._invoke_in_main_thread(self.progress_bar, "setVisible", Q_ARG(bool, False))
         status_text = f"Đã tải: {total_entries} entries từ {len(self.log_reader.loaded_files)} file(s)"
-        QMetaObject.invokeMethod(
-            self.status_label, "setText",
-            Qt.ConnectionType.QueuedConnection,
-            Q_ARG(str, status_text)
-        )
+        self._invoke_in_main_thread(self.status_label, "setText", Q_ARG(str, status_text))
         
         # Khởi tạo filter và cập nhật UI trong main thread
-        logger.debug("Scheduling _initialize_after_load")
-        # Sử dụng QMetaObject.invokeMethod với slot
-        QMetaObject.invokeMethod(
-            self, "_initialize_after_load",
-            Qt.ConnectionType.QueuedConnection,
-            Q_ARG(int, total_entries)
-        )
-        logger.debug("Scheduled _initialize_after_load via QMetaObject")
-
+        self._invoke_in_main_thread(self, "_initialize_after_load")
+        
         # Báo lỗi (nếu có file không đọc được) sau khi UI đã hiển thị dữ liệu của các file còn lại
         if self.log_reader.errors:
-            QMetaObject.invokeMethod(
-                self, "_show_load_errors",
-                Qt.ConnectionType.QueuedConnection,
-                Q_ARG(str, "\n".join(self.log_reader.errors))
-            )
-
+            self._invoke_in_main_thread(self, "_show_load_errors", Q_ARG(str, "\n".join(self.log_reader.errors)))
+    
     @pyqtSlot(str)
     def _show_load_errors(self, message: str):
         """Hiển thị lỗi phát sinh khi tải file (chạy trong main thread)"""
         QMessageBox.warning(self, "Lỗi khi tải file", f"Có lỗi khi tải log:\n\n{message}")
-
-    @pyqtSlot(int)
-    def _initialize_after_load(self, total_entries: int):
+    
+    @pyqtSlot()
+    def _initialize_after_load(self):
         """Khởi tạo filter và hiển thị entries sau khi load xong"""
-        # Khởi tạo filter
         self.log_filter = LogFilter(self.log_reader.indexer)
         
-        # Debug: Kiểm tra số entries trong indexer trước khi apply filters
-        total_in_indexer = len(self.log_reader.indexer.entries) if self.log_reader.indexer else 0
-        logger.debug(f"Total entries in indexer: {total_in_indexer}")
-        logger.debug(f"Indexer _built: {self.log_reader.indexer._built if self.log_reader.indexer else 'N/A'}")
-        
-        # Kết nối filter với filter panel
-        if self.filter_panel:
-            self.filter_panel.set_filter(self.log_filter)
-            # Đảm bảo filter panel apply filters từ UI hiện tại
-            # Điều này sẽ set các filter criteria từ checkboxes và inputs
-            self.filter_panel._apply_filters()
-            logger.debug(f"After filter_panel._apply_filters, filter levels: {self.log_filter.levels}")
+        # Kết nối filter với filter panel và đưa các tiêu chí đang hiển thị trên panel vào filter
+        self.filter_panel.set_filter(self.log_filter)
+        self.filter_panel._apply_filters()
         
         # Hiển thị tất cả entries
         self._apply_filters()
@@ -294,7 +252,7 @@ class MainWindow(QMainWindow):
                 return
             
             try:
-                self.log_viewer.export_entries(grouped_entries, file_path)
+                export_entries(grouped_entries, file_path)
             except Exception as e:
                 # Ví dụ: file đang mở trong Excel, không có quyền ghi, ổ đĩa đầy...
                 logger.error(f"Lỗi khi xuất file {file_path}: {e}", exc_info=True)

@@ -3,7 +3,6 @@ Logging utility cho ứng dụng
 """
 import logging
 import sys
-from pathlib import Path
 from typing import Optional
 
 # Tạo logger cho toàn bộ ứng dụng

@@ -160,18 +160,6 @@ class LogIndexer:
         logger.debug("Path pattern %r matched %d entries", path_pattern, len(result))
         return result
     
-    def get_entries_by_method(self, method_pattern: str) -> Set[int]:
-        """Lấy các entry indices theo method pattern"""
-        if not method_pattern:
-            return set()
-        
-        result = set()
-        method_pattern_lower = method_pattern.lower()
-        for method, indices in self.method_index.items():
-            if method_pattern_lower in method.lower():
-                result.update(indices)
-        return result
-    
     def get_entries_by_request_id(self, request_id_pattern: str) -> Set[int]:
         """Lấy các entry indices theo request_id pattern"""
         if not request_id_pattern:
@@ -246,22 +234,6 @@ class LogIndexer:
             if term not in text:
                 return False
         return True
-    
-    def search_in_message(self, search_text: str, case_sensitive: bool = False) -> Set[int]:
-        """Tìm kiếm text trong message"""
-        if not search_text:
-            return set()
-        
-        result = set()
-        if not case_sensitive:
-            search_text = search_text.lower()
-        
-        for idx, entry in enumerate(self.entries):
-            message = entry.message if case_sensitive else entry.message.lower()
-            if search_text in message:
-                result.add(idx)
-        
-        return result
     
     def clear(self):
         """Xóa tất cả entries và indexes"""

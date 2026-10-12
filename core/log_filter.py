@@ -360,7 +360,3 @@ class LogFilter:
         logger.debug("_get_request_ids_by_response_search: found %d REQUEST-IDs matching %r "
                      "(%d REQUEST-IDs have RESPONSE entries)", len(result), search_text, len(response_request_ids))
         return result
-
-    def get_filtered_count(self) -> int:
-        """Lấy số lượng entries sau khi filter"""
-        return len(self.apply_filters())

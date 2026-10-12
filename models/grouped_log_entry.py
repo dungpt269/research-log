@@ -30,7 +30,6 @@ class GroupedLogEntry:
     _processing_time_ms: int = field(default=0, init=False, repr=False, compare=False)
     _display_method: str = field(default="", init=False, repr=False, compare=False)
     _display_path: str = field(default="", init=False, repr=False, compare=False)
-    _display_class: str = field(default="", init=False, repr=False, compare=False)
 
     def __post_init__(self):
         """Tính toán thông tin tổng hợp từ entries trong một lượt duyệt"""
@@ -53,7 +52,6 @@ class GroupedLogEntry:
                 self.status = entry.status
             self._display_method = entry.method or ""
             self._display_path = entry.path or ""
-            self._display_class = entry.class_name
             return
 
         # Sắp xếp entries theo timestamp
@@ -67,7 +65,7 @@ class GroupedLogEntry:
         source_files = set()
         user_ids = set()
         start_line = end_line = entries[0].line_number
-        request_method = request_path = request_class = None  # Lấy từ REQUEST entry đầu tiên có giá trị
+        request_method = request_path = None  # Lấy từ REQUEST entry đầu tiên có giá trị
 
         for entry in entries:
             if entry.method:
@@ -96,8 +94,6 @@ class GroupedLogEntry:
                     request_method = entry.method
                 if request_path is None and entry.path:
                     request_path = entry.path
-                if request_class is None and entry.class_name:
-                    request_class = entry.class_name
 
         self.methods = tuple(sorted(methods))
         self.paths = tuple(sorted(paths))
@@ -111,7 +107,6 @@ class GroupedLogEntry:
         # Ưu tiên giá trị của REQUEST entry, nếu không có thì lấy giá trị đầu tiên
         self._display_method = request_method or (self.methods[0] if self.methods else "")
         self._display_path = request_path or (self.paths[0] if self.paths else "")
-        self._display_class = request_class or entries[0].class_name
 
     def get_display_request_id(self) -> str:
         """REQUEST-ID để hiển thị; nhóm của entry không có REQUEST-ID có request_id rỗng"""
@@ -124,20 +119,6 @@ class GroupedLogEntry:
     def get_display_path(self) -> str:
         """Lấy path để hiển thị (ưu tiên REQUEST entry)"""
         return self._display_path
-
-    def get_display_class(self) -> str:
-        """Lấy class name để hiển thị (ưu tiên REQUEST entry)"""
-        return self._display_class
-
-    def get_display_message(self) -> str:
-        """Lấy message để hiển thị (từ REQUEST entry hoặc entry đầu tiên)"""
-        for entry in self.entries:
-            if entry.log_type == 'REQUEST':
-                return entry.message[:200] + "..." if len(entry.message) > 200 else entry.message
-        if self.entries:
-            msg = self.entries[0].message
-            return msg[:200] + "..." if len(msg) > 200 else msg
-        return ""
 
     def get_all_raw_lines(self) -> str:
         """Lấy tất cả raw lines của các entries, sắp xếp theo line_number"""

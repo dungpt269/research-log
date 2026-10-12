@@ -13,7 +13,6 @@ if sys.version_info < (3, 10):
 import traceback
 from pathlib import Path
 from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtCore import Qt
 
 # Thêm thư mục gốc vào path
 sys.path.insert(0, str(Path(__file__).parent))

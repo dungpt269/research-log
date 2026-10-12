@@ -377,10 +377,3 @@ def parse_log_file(file_path: str,
         # Ném lại để nơi gọi (LogReader) biết file này lỗi và báo cho người dùng
         raise
 
-
-def parse_log_files(file_paths: List[str]) -> Iterator[LogEntry]:
-    """
-    Parse nhiều file log
-    """
-    for file_path in file_paths:
-        yield from parse_log_file(file_path)

@@ -28,7 +28,7 @@ class GroupedLogEntrySummaryTests(unittest.TestCase):
             make_entry(30, time="10:00:02.500", request_id=RID, log_type="RESPONSE", status=500, level="ERROR",
                        source_file="b.log", user_id="7"),
             make_entry(10, time="10:00:00.000", request_id=RID, log_type="REQUEST", level="INFO", method="POST",
-                       path="/api/x", source_file="a.log", user_id="42", class_name="j.e.RequestClass"),
+                       path="/api/x", source_file="a.log", user_id="42"),
             make_entry(20, time="10:00:01.000", request_id=RID, level="DEBUG", method="GET", path="/api/other",
                        source_file="a.log"),
         ])
@@ -53,14 +53,13 @@ class GroupedLogEntrySummaryTests(unittest.TestCase):
         g = self.group
         self.assertEqual(g.get_display_method(), "POST")
         self.assertEqual(g.get_display_path(), "/api/x")
-        self.assertEqual(g.get_display_class(), "j.e.RequestClass")
 
     def test_display_values_fall_back_when_there_is_no_request_entry(self):
         g = GroupedLogEntry(request_id=RID, entries=[
-            make_entry(1, time="10:00:00.000", request_id=RID, method="PUT", path="/p", class_name="j.e.First"),
-            make_entry(2, time="10:00:01.000", request_id=RID, method="GET", path="/a", class_name="j.e.Second"),
+            make_entry(1, time="10:00:00.000", request_id=RID, method="PUT", path="/p"),
+            make_entry(2, time="10:00:01.000", request_id=RID, method="GET", path="/a"),
         ])
-        self.assertEqual((g.get_display_method(), g.get_display_path(), g.get_display_class()), ("GET", "/a", "j.e.First"))
+        self.assertEqual((g.get_display_method(), g.get_display_path()), ("GET", "/a"))
 
     def test_short_processing_time_format(self):
         g = GroupedLogEntry(request_id=RID, entries=[
@@ -88,7 +87,7 @@ class SingleEntryGroupTests(unittest.TestCase):
         self.assertEqual(list(g.get_source_files()), ["a.log"])
         self.assertEqual(list(g.get_user_ids()), [])
         self.assertEqual((list(g.methods), list(g.paths)), ([], []))
-        self.assertEqual((g.get_display_method(), g.get_display_path(), g.get_display_class()), ("", "", "j.e.api.Foo"))
+        self.assertEqual((g.get_display_method(), g.get_display_path()), ("", ""))
         self.assertIsNone(g.status)
         self.assertEqual(g.first_timestamp, g.last_timestamp)
 
@@ -108,7 +107,6 @@ class SingleEntryGroupTests(unittest.TestCase):
         self.assertIsNone(g.get_end_line())
         self.assertEqual(g.get_processing_time(), "")
         self.assertEqual(g.get_processing_time_ms(), 0)
-        self.assertEqual(g.get_display_message(), "")
         self.assertEqual(list(g.get_source_files()), [])
 
 

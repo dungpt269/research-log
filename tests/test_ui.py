@@ -14,6 +14,7 @@ try:
 except ImportError:  # pragma: no cover
     QApplication = None
 
+from core.exporter import export_entries
 from tests.helpers import log_line, make_entry, wait_until, write_file
 
 RID = "11111111-aaaa-bbbb-cccc-000000000001"
@@ -59,7 +60,7 @@ class LogViewerTests(UiTestCase):
     def test_csv_export_is_excel_friendly_utf8_with_bom(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "out.csv")
-            self.viewer.export_entries(self.viewer.table_model.get_grouped_entries(), path)
+            export_entries(self.viewer.table_model.get_grouped_entries(), path)
 
             with open(path, "rb") as f:
                 raw = f.read()
@@ -72,7 +73,7 @@ class LogViewerTests(UiTestCase):
     def test_markdown_export_uses_placeholder_for_missing_request_id(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "out.md")
-            self.viewer.export_entries(self.viewer.table_model.get_grouped_entries(), path)
+            export_entries(self.viewer.table_model.get_grouped_entries(), path)
 
             with open(path, encoding="utf-8") as f:
                 content = f.read()
@@ -329,13 +330,59 @@ class ParsedBlockDisplayTests(UiTestCase):
 
     def test_markdown_export_has_no_blank_lines_inside_the_log_section(self):
         path = os.path.join(self._tmp.name, "out.md")
-        self.viewer.export_entries(self.viewer.table_model.get_grouped_entries(), path)
+        export_entries(self.viewer.table_model.get_grouped_entries(), path)
 
         with open(path, encoding="utf-8") as f:
             content = f.read()
         log_section = content.split("**Log Chi Tiết:**\n\n```\n")[1].split("\n```")[0]
         self.assertNotIn("\n\n", log_section)
         self.assertIn(self.PRETTY, content)
+
+
+class LayoutAndStyleTests(UiTestCase):
+    def test_filter_panel_is_not_clipped_at_its_minimum_width(self):
+        from PyQt6.QtWidgets import QScrollArea
+        from ui.filter_panel import FilterPanel
+
+        panel = FilterPanel()
+        scroll = panel.findChildren(QScrollArea)[0]
+        panel.resize(panel.minimumWidth(), 1500)
+        panel.grab()  # kích hoạt layout như khi hiển thị
+
+        content = scroll.widget()
+        self.assertLessEqual(content.minimumSizeHint().width(), scroll.viewport().width(),
+                             "nội dung rộng hơn vùng hiển thị nên các khung bị cắt mép phải")
+        self.assertLessEqual(content.width(), scroll.viewport().width())
+
+    def test_widgets_apply_their_stylesheets_without_qt_warnings(self):
+        from PyQt6.QtCore import qInstallMessageHandler
+        from ui.filter_panel import FilterPanel
+        from ui.log_viewer import LogViewer
+
+        messages = []
+        previous = qInstallMessageHandler(lambda mode, context, message: messages.append(message))
+        try:
+            for widget in (FilterPanel(), LogViewer()):
+                widget.resize(600, 600)
+                widget.grab()
+        finally:
+            qInstallMessageHandler(previous)
+
+        warnings = [m for m in messages if "stylesheet" in m.lower() or "unknown property" in m.lower()]
+        self.assertEqual(warnings, [])
+
+    def test_method_popup_lists_every_method_with_the_current_selection(self):
+        from PyQt6.QtWidgets import QMenu
+        from ui.filter_panel import FilterPanel
+
+        panel = FilterPanel()
+        panel._toggle_method("POST", True)
+        shown = []
+        with mock.patch.object(QMenu, "exec", lambda menu, *args: shown.append(
+                [(action.text(), action.isChecked()) for action in menu.actions()])):
+            panel._show_method_popup()
+
+        self.assertEqual(shown, [[(m, m == "POST") for m in FilterPanel.HTTP_METHODS]])
 
 
 if __name__ == "__main__":
