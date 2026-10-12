@@ -10,6 +10,13 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Dòng mở đầu một log entry mới: "<timestamp> LEVEL PID --- [thread] ..."
+# Mọi dòng không khớp pattern này (stack trace, "Caused by:", message nhiều dòng...) là phần nối tiếp
+# của entry đứng trước nó.
+_ENTRY_START_RE = re.compile(
+    r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+\w+\s+\d+\s+---\s+\[[^\]]+\]'
+)
+
 
 def extract_request_id(line: str) -> Optional[str]:
     """Trích xuất REQUEST-ID từ dòng log"""
@@ -241,8 +248,24 @@ def parse_log_block(lines: List[str], start_idx: int, source_file: str = None) -
                     pass
         
         return entry, i
-    
-    return entry, start_idx + 1
+
+    # Entry thường: gom các dòng nối tiếp (stack trace, message nhiều dòng) cho đến khi gặp entry mới
+    i = start_idx + 1
+    continuation_lines = []
+    while i < len(lines) and not _ENTRY_START_RE.match(lines[i]):
+        continuation_lines.append(lines[i].rstrip('\r\n'))
+        i += 1
+
+    # Bỏ các dòng trống ở cuối (dòng trống ở giữa stack trace vẫn được giữ)
+    while continuation_lines and not continuation_lines[-1].strip():
+        continuation_lines.pop()
+
+    if continuation_lines:
+        suffix = '\n' + '\n'.join(continuation_lines)
+        entry.message += suffix
+        entry.raw_line += suffix
+
+    return entry, i
 
 
 def parse_log_file(file_path: str) -> Iterator[LogEntry]:
@@ -275,7 +298,8 @@ def parse_log_file(file_path: str) -> Iterator[LogEntry]:
             
     except Exception as e:
         logger.error(f"Lỗi khi parse file {file_path}: {e}", exc_info=True)
-        return
+        # Ném lại để nơi gọi (LogReader) biết file này lỗi và báo cho người dùng
+        raise
 
 
 def parse_log_files(file_paths: List[str]) -> Iterator[LogEntry]:

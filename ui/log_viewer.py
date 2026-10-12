@@ -60,7 +60,7 @@ class LogTableModel(QAbstractTableModel):
                     return grouped_entry.first_timestamp.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
                 return ""
             elif col == 1:  # REQUEST-ID
-                return grouped_entry.request_id if grouped_entry.request_id else "(No REQUEST-ID)"
+                return grouped_entry.get_display_request_id()
             elif col == 2:  # Method
                 return grouped_entry.get_display_method()
             elif col == 3:  # Path
@@ -134,7 +134,7 @@ class LogTableModel(QAbstractTableModel):
         
         elif role == Qt.ItemDataRole.ToolTipRole:
             # Tooltip hiển thị thông tin đầy đủ
-            tooltip = f"REQUEST-ID: {grouped_entry.request_id}\n"
+            tooltip = f"REQUEST-ID: {grouped_entry.get_display_request_id()}\n"
             tooltip += f"Số dòng log: {len(grouped_entry.entries)}\n"
             tooltip += f"Method: {', '.join(grouped_entry.methods) if grouped_entry.methods else 'N/A'}\n"
             tooltip += f"Path: {', '.join(grouped_entry.paths) if grouped_entry.paths else 'N/A'}\n"
@@ -567,9 +567,8 @@ class LogViewer(QWidget):
             full_log_lines.append(entry.raw_line if entry.raw_line else entry.message)
         full_log_content = '\n'.join(full_log_lines)
         
-        # Escape HTML cho full log
-        full_log_content_escaped = full_log_content.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-        self.full_log_text.setPlainText(full_log_content_escaped)
+        # setPlainText hiển thị nguyên văn nên không được escape HTML (escape sẽ làm hiện "&lt;", "&amp;"...)
+        self.full_log_text.setPlainText(full_log_content)
     
     def _show_entry_detail_grouped(self, selected_entry: LogEntry, related_entries: List[LogEntry]):
         """Hiển thị chi tiết tất cả entries cùng REQUEST-ID (giống format markdown) - DEPRECATED, dùng _show_grouped_entry_detail"""
@@ -761,7 +760,7 @@ class LogViewer(QWidget):
                 f.write(f"**Thời gian xử lý:**\n{processing_time_str if processing_time_str else 'N/A'}\n\n")
                 
                 # Request ID
-                f.write(f"**REQUEST-ID:**\n`{grouped_entry.request_id}`\n\n")
+                f.write(f"**REQUEST-ID:**\n`{grouped_entry.get_display_request_id()}`\n\n")
                 
                 # User ID (sử dụng helper method)
                 user_ids = grouped_entry.get_user_ids()
@@ -805,7 +804,8 @@ class LogViewer(QWidget):
         """Xuất ra CSV format theo request"""
         import csv
         
-        with open(file_path, 'w', encoding='utf-8', newline='') as f:
+        # utf-8-sig (có BOM) để Excel trên Windows nhận đúng UTF-8, không làm vỡ tiếng Việt
+        with open(file_path, 'w', encoding='utf-8-sig', newline='') as f:
             writer = csv.writer(f)
             # Header
             writer.writerow(['Số thứ tự', 'File nguồn', 'Dòng bắt đầu', 'Dòng kết thúc',
@@ -857,7 +857,7 @@ class LogViewer(QWidget):
                     start_time,
                     end_time,
                     processing_time,
-                    grouped_entry.request_id,
+                    grouped_entry.get_display_request_id(),
                     user_id_str,
                     request_json,
                     response_json

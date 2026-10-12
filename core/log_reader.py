@@ -22,7 +22,8 @@ class LogReader:
         self.load_progress = 0.0  # 0.0 - 1.0
         self.loaded_files: List[str] = []
         self.total_entries = 0
-        
+        self.errors: List[str] = []  # Lỗi phát sinh ở lần load gần nhất (mỗi phần tử là một thông báo)
+
         # Sử dụng threading.Thread thay vì QThread để tương thích tốt hơn
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -50,18 +51,20 @@ class LogReader:
         self._complete_callback = complete_callback
         self._qt_app = qt_app
         self._stop_event.clear()
-        
+        # Bật cờ ngay tại đây (không đợi trong thread) để hai lần gọi liên tiếp không cùng lọt qua check ở trên
+        self.is_loading = True
+
         self._thread = threading.Thread(target=self._load_files_thread, args=(file_paths,))
         self._thread.daemon = True
         self._thread.start()
     
     def _load_files_thread(self, file_paths: List[str]):
-        """Thread function để load files"""
-        self.is_loading = True
+        """Thread function để load files. complete_callback luôn được gọi (kể cả khi có lỗi) ở cuối hàm."""
         self.indexer.clear()
         self.loaded_files.clear()
+        self.errors.clear()
         self.total_entries = 0
-        
+
         try:
             total_files = len(file_paths)
             
@@ -75,24 +78,21 @@ class LogReader:
                     self._safe_callback(self._progress_callback, file_progress, f"Đang đọc: {Path(file_path).name}")
                 
                 # Parse file
-                file_entries = []
                 entry_count = 0
                 try:
                     for entry in parse_log_file(file_path):
                         if entry:  # Chỉ thêm entry hợp lệ
-                            file_entries.append(entry)
                             self.indexer.add_entry(entry)
                             entry_count += 1
-                    
+
                     self.loaded_files.append(file_path)
-                    self.total_entries += len(file_entries)
                     logger.debug(f"Parsed {entry_count} entries from {Path(file_path).name}")
-                    
+
                 except Exception as e:
+                    # Một file lỗi không làm hỏng các file còn lại; lỗi được gom lại để báo cho người dùng
                     logger.error(f"Error reading {Path(file_path).name}: {e}", exc_info=True)
-                    if self._progress_callback:
-                        self._safe_callback(self._progress_callback, file_progress, f"Lỗi đọc {Path(file_path).name}: {e}")
-            
+                    self.errors.append(f"{Path(file_path).name}: {e}")
+
             # Build indexes
             if self._progress_callback:
                 self._safe_callback(self._progress_callback, 0.95, "Đang xây dựng index...")
@@ -104,26 +104,22 @@ class LogReader:
                 for level, indices in list(self.indexer.level_index.items())[:5]:
                     logger.debug(f"Level {level}: {len(indices)} entries")
             
-            # Complete
+            self.total_entries = len(self.indexer.entries)
             if self._progress_callback:
-                logger.debug(f"Calling progress_callback with progress 1.0")
                 self._safe_callback(self._progress_callback, 1.0, f"Hoàn thành: {self.total_entries} entries")
-            
-            logger.debug(f"Calling complete_callback with {self.total_entries} entries")
-            if self._complete_callback:
-                logger.debug(f"complete_callback is set, calling it now...")
-                self._safe_callback(self._complete_callback, self.total_entries)
-                logger.debug("complete_callback called successfully")
-            else:
-                logger.warning("No complete_callback set!")
-                
+
         except Exception as e:
             logger.error(f"Exception in _load_files_thread: {e}", exc_info=True)
-            if self._progress_callback:
-                self._safe_callback(self._progress_callback, 0.0, f"Lỗi: {e}")
+            self.errors.append(str(e))
         finally:
+            # Luôn chốt số liệu và gọi complete_callback để UI ẩn progress bar và hiển thị lỗi (nếu có)
+            self.total_entries = len(self.indexer.entries)
             self.is_loading = False
-            logger.debug(f"Thread finished, is_loading={self.is_loading}")
+            logger.debug(f"Thread finished, is_loading={self.is_loading}, errors={len(self.errors)}")
+            if self._complete_callback:
+                self._safe_callback(self._complete_callback, self.total_entries)
+            else:
+                logger.warning("No complete_callback set!")
     
     def _safe_callback(self, callback: Callable, *args, **kwargs):
         """
@@ -149,6 +145,7 @@ class LogReader:
         self.stop_loading()
         self.indexer.clear()
         self.loaded_files.clear()
+        self.errors.clear()
         self.total_entries = 0
         self.load_progress = 0.0
 

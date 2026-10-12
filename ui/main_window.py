@@ -185,7 +185,20 @@ class MainWindow(QMainWindow):
             Q_ARG(int, total_entries)
         )
         logger.debug("Scheduled _initialize_after_load via QMetaObject")
-    
+
+        # Báo lỗi (nếu có file không đọc được) sau khi UI đã hiển thị dữ liệu của các file còn lại
+        if self.log_reader.errors:
+            QMetaObject.invokeMethod(
+                self, "_show_load_errors",
+                Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, "\n".join(self.log_reader.errors))
+            )
+
+    @pyqtSlot(str)
+    def _show_load_errors(self, message: str):
+        """Hiển thị lỗi phát sinh khi tải file (chạy trong main thread)"""
+        QMessageBox.warning(self, "Lỗi khi tải file", f"Có lỗi khi tải log:\n\n{message}")
+
     @pyqtSlot(int)
     def _initialize_after_load(self, total_entries: int):
         """Khởi tạo filter và hiển thị entries sau khi load xong"""
@@ -278,7 +291,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Cảnh báo", "Chưa có dữ liệu để xuất")
                 return
             
-            self.log_viewer.export_entries(grouped_entries, file_path)
+            try:
+                self.log_viewer.export_entries(grouped_entries, file_path)
+            except Exception as e:
+                # Ví dụ: file đang mở trong Excel, không có quyền ghi, ổ đĩa đầy...
+                logger.error(f"Lỗi khi xuất file {file_path}: {e}", exc_info=True)
+                QMessageBox.critical(self, "Lỗi xuất file", str(e))
+                return
             QMessageBox.information(self, "Thành công", f"Đã xuất {len(grouped_entries)} requests")
     
     def _clear_data(self):

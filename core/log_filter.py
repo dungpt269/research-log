@@ -13,12 +13,16 @@ logger = get_logger(__name__)
 
 class LogFilter:
     """Quản lý và áp dụng các bộ lọc"""
-    
+
+    # log_type chứa request body (khớp với cách LogViewer tách khung Request)
+    REQUEST_LOG_TYPES = ('REQUEST', 'PAYLOAD')
+
     def __init__(self, indexer: LogIndexer):
         self.indexer = indexer
         
         # Filter criteria
-        self.levels: List[str] = []
+        # None = không lọc theo level; [] = đã bỏ chọn hết level -> không entry nào khớp
+        self.levels: Optional[List[str]] = None
         self.start_time: Optional[datetime] = None
         self.end_time: Optional[datetime] = None
         self.class_pattern: str = ""
@@ -75,7 +79,7 @@ class LogFilter:
     
     def clear_filters(self):
         """Xóa tất cả filters"""
-        self.levels = []
+        self.levels = None
         self.start_time = None
         self.end_time = None
         self.class_pattern = ""
@@ -115,9 +119,9 @@ class LogFilter:
         has_filter = False
         
         # ========== FILTER THEO LEVEL (AND) ==========
-        # Filter theo level (chỉ áp dụng nếu có ít nhất 1 level được chọn)
-        # Nếu levels là list rỗng, coi như không filter theo level
-        if self.levels and len(self.levels) > 0:
+        # levels là None -> không filter theo level.
+        # levels là list rỗng (người dùng bỏ chọn hết) -> không có entry nào thỏa, kết quả rỗng.
+        if self.levels is not None:
             has_filter = True
             level_indices = self.indexer.get_entries_by_level(self.levels)
             if result_indices is None:
@@ -269,12 +273,12 @@ class LogFilter:
         return result
     
     def _get_request_ids_by_request_search(self, search_text: str) -> Set[str]:
-        """Lấy các REQUEST-IDs có chứa search_text trong request/payload"""
+        """Lấy các REQUEST-IDs có chứa search_text trong request/payload (không tìm trong response)"""
         result = set()
         search_lower = search_text.lower()
-        
+
         for entry in self.indexer.entries:
-            if entry.request_id:
+            if entry.request_id and entry.log_type in self.REQUEST_LOG_TYPES:
                 search_content = ""
                 if entry.raw_line:
                     search_content = entry.raw_line.lower()

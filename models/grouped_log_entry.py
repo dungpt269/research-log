@@ -44,6 +44,10 @@ class GroupedLogEntry:
                 self.status = entry.status
                 break
     
+    def get_display_request_id(self) -> str:
+        """REQUEST-ID để hiển thị; nhóm của entry không có REQUEST-ID có request_id rỗng"""
+        return self.request_id if self.request_id else "(No REQUEST-ID)"
+
     def get_display_method(self) -> str:
         """Lấy method để hiển thị (ưu tiên REQUEST entry)"""
         for entry in self.entries:

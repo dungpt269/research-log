@@ -1,6 +1,7 @@
 """
 Indexer để xây dựng index cho tìm kiếm và lọc nhanh
 """
+from bisect import bisect_left, bisect_right
 from typing import Dict, List, Set, Optional
 from datetime import datetime
 from collections import defaultdict
@@ -19,6 +20,7 @@ class LogIndexer:
         
         # Indexes
         self.timestamp_index: List[tuple[datetime, int]] = []  # (timestamp, entry_index)
+        self._timestamps: List[datetime] = []  # timestamps đã sort, song song với timestamp_index (để bisect)
         self.level_index: Dict[str, Set[int]] = defaultdict(set)  # level -> set of entry indices
         self.class_index: Dict[str, Set[int]] = defaultdict(set)  # class -> set of entry indices
         self.path_index: Dict[str, Set[int]] = defaultdict(set)  # path -> set of entry indices
@@ -92,7 +94,8 @@ class LogIndexer:
         
         # Sắp xếp timestamp index
         self.timestamp_index.sort(key=lambda x: x[0])
-        
+        self._timestamps = [ts for ts, _ in self.timestamp_index]
+
         self._built = True
         logger.debug(f"Indexes built. Level index has {len(self.level_index)} levels: {list(self.level_index.keys())}")
         if self.level_index:
@@ -212,34 +215,13 @@ class LogIndexer:
         """Lấy các entry indices trong khoảng thời gian"""
         if not self.timestamp_index:
             return set()
-        
-        result = set()
-        
-        # Binary search để tìm range
-        start_idx = 0
-        end_idx = len(self.timestamp_index)
-        
-        if start_time:
-            # Tìm vị trí bắt đầu
-            for i, (ts, idx) in enumerate(self.timestamp_index):
-                if ts >= start_time:
-                    start_idx = i
-                    break
-        
-        if end_time:
-            # Tìm vị trí kết thúc
-            for i in range(len(self.timestamp_index) - 1, -1, -1):
-                ts, idx = self.timestamp_index[i]
-                if ts <= end_time:
-                    end_idx = i + 1
-                    break
-        
-        # Lấy các indices trong range
-        for i in range(start_idx, end_idx):
-            _, idx = self.timestamp_index[i]
-            result.add(idx)
-        
-        return result
+
+        # Binary search trên timestamps đã sort; range là [start_time, end_time] (gồm cả hai đầu).
+        # Nếu start nằm sau toàn bộ log hoặc end nằm trước toàn bộ log thì lát cắt rỗng -> không có kết quả.
+        start_idx = bisect_left(self._timestamps, start_time) if start_time else 0
+        end_idx = bisect_right(self._timestamps, end_time) if end_time else len(self._timestamps)
+
+        return {idx for _, idx in self.timestamp_index[start_idx:end_idx]}
     
     def get_entries_by_keyword(self, keyword: str) -> Set[int]:
         """Lấy các entry indices chứa keyword"""
@@ -271,12 +253,6 @@ class LogIndexer:
         
         return result if result is not None else set()
     
-    def get_entries_by_request_id(self, request_id: str) -> Set[int]:
-        """Lấy các entry indices theo REQUEST-ID"""
-        if not request_id:
-            return set()
-        return self.request_id_index.get(request_id, set()).copy()
-    
     def search_in_message(self, search_text: str, case_sensitive: bool = False) -> Set[int]:
         """Tìm kiếm text trong message"""
         if not search_text:
@@ -297,10 +273,13 @@ class LogIndexer:
         """Xóa tất cả entries và indexes"""
         self.entries.clear()
         self.timestamp_index.clear()
+        self._timestamps = []
         self.level_index.clear()
         self.class_index.clear()
         self.path_index.clear()
+        self.method_index.clear()
         self.request_id_index.clear()
+        self.user_id_index.clear()
         self.keyword_index.clear()
         self._built = False
 
