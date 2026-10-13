@@ -1,9 +1,22 @@
 """
 Bảng điều khiển lọc
 """
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
-                             QCheckBox, QDateTimeEdit, QLineEdit, QPushButton,
-                             QGroupBox, QScrollArea, QMenu, QSizePolicy)
+
+from PyQt6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QFrame,
+    QCheckBox,
+    QDateTimeEdit,
+    QLineEdit,
+    QPushButton,
+    QGroupBox,
+    QScrollArea,
+    QMenu,
+    QSizePolicy,
+)
 from PyQt6.QtCore import Qt, QDateTime, pyqtSignal, QTimer
 from PyQt6.QtGui import QPalette, QColor
 from typing import Optional
@@ -20,8 +33,8 @@ class FilterPanel(QWidget):
 
     filter_changed = pyqtSignal()  # Signal khi filter thay đổi
 
-    LEVELS = ['INFO', 'WARN', 'ERROR', 'DEBUG', 'TRACE']
-    HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']
+    LEVELS = ["INFO", "WARN", "ERROR", "DEBUG", "TRACE"]
+    HTTP_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
     DEBOUNCE_MS = 300  # Thời gian chờ sau lần gõ phím cuối cùng trước khi lọc
     DATETIME_FORMAT = "yyyy-MM-dd HH:mm:ss"
 
@@ -147,8 +160,9 @@ class FilterPanel(QWidget):
         separator.setStyleSheet(styles.separator_line())
         layout.addWidget(separator)
 
-        self._add_label(layout, "🔍 Tìm Kiếm (Điều Kiện OR)", styles.heading_label(styles.ACCENT),
-                        styles.make_font(11, bold=True))
+        self._add_label(
+            layout, "🔍 Tìm Kiếm (Điều Kiện OR)", styles.heading_label(styles.ACCENT), styles.make_font(11, bold=True)
+        )
         self._add_label(layout, "Các điều kiện tìm kiếm dưới đây được kết hợp bằng OR (hoặc)", styles.info_label())
 
         request_layout = self._add_group(layout, "Tìm trong Request (OR)", accent=True)
@@ -162,9 +176,12 @@ class FilterPanel(QWidget):
         keyword_layout = self._add_group(layout, "Tìm Kiếm Từ Khóa (OR)", accent=True)
         self.keyword_input = self._make_line_edit("Nhập từ khóa để tìm...")
         keyword_layout.addWidget(self.keyword_input)
-        self._add_label(keyword_layout, 'Tìm chuỗi con, không phân biệt hoa thường. '
-                        'Nhiều từ: phải chứa tất cả. Dùng "..." để tìm nguyên cụm.',
-                        styles.hint_label(), word_wrap=True)
+        self._add_label(
+            keyword_layout,
+            "Tìm chuỗi con, không phân biệt hoa thường. " 'Nhiều từ: phải chứa tất cả. Dùng "..." để tìm nguyên cụm.',
+            styles.hint_label(),
+            word_wrap=True,
+        )
 
     @staticmethod
     def _add_label(layout, text: str, style: str, font=None, word_wrap: bool = False) -> QLabel:
@@ -312,8 +329,9 @@ class FilterPanel(QWidget):
         log_filter.set_levels([level for level, checkbox in self.level_checkboxes.items() if checkbox.isChecked()])
 
         if self.time_filter_enabled.isChecked():
-            log_filter.set_time_range(self.start_time_edit.dateTime().toPyDateTime(),
-                                      self.end_time_edit.dateTime().toPyDateTime())
+            log_filter.set_time_range(
+                self.start_time_edit.dateTime().toPyDateTime(), self.end_time_edit.dateTime().toPyDateTime()
+            )
         else:
             log_filter.set_time_range(None, None)
 

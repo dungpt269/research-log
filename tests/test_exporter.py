@@ -1,12 +1,20 @@
 """
 Test cho core/exporter.py
 """
+
 import csv
 import os
 import tempfile
 import unittest
 
-from core.exporter import ExportError, export_csv, export_entries, export_markdown, extract_body_json, extract_json_from_text
+from core.exporter import (
+    ExportError,
+    export_csv,
+    export_entries,
+    export_markdown,
+    extract_body_json,
+    extract_json_from_text,
+)
 from models.grouped_log_entry import GroupedLogEntry
 from tests.helpers import make_entry
 
@@ -16,7 +24,7 @@ RID = "11111111-aaaa-bbbb-cccc-000000000001"
 class ExtractJsonTests(unittest.TestCase):
     def test_json_after_body_marker(self):
         self.assertEqual(extract_json_from_text('LOGGING REQUEST\n[BODY REQUEST]:\n{"a": 1}'), '{"a": 1}')
-        self.assertEqual(extract_json_from_text('x\n[BODY RESPONSE]:\n[1, 2]'), "[1, 2]")
+        self.assertEqual(extract_json_from_text("x\n[BODY RESPONSE]:\n[1, 2]"), "[1, 2]")
 
     def test_marker_is_case_insensitive_and_tolerates_extra_whitespace(self):
         self.assertEqual(extract_json_from_text('[body  request]:   {"a": 1}'), '{"a": 1}')
@@ -48,11 +56,29 @@ class ExtractJsonTests(unittest.TestCase):
 def make_group(request_id=RID, with_request=True, with_response=True):
     entries = []
     if with_request:
-        entries.append(make_entry(1, time="10:00:00.000", request_id=request_id, log_type="REQUEST", user_id="42",
-                                  method="POST", path="/api/x", message='LOGGING REQUEST\n[BODY REQUEST]:\n{"a": 1}'))
+        entries.append(
+            make_entry(
+                1,
+                time="10:00:00.000",
+                request_id=request_id,
+                log_type="REQUEST",
+                user_id="42",
+                method="POST",
+                path="/api/x",
+                message='LOGGING REQUEST\n[BODY REQUEST]:\n{"a": 1}',
+            )
+        )
     if with_response:
-        entries.append(make_entry(2, time="10:00:01.500", request_id=request_id, log_type="RESPONSE", status=200,
-                                  message='LOGGING RESPONSE\n[BODY RESPONSE]:\n{\n  "ok": true\n}'))
+        entries.append(
+            make_entry(
+                2,
+                time="10:00:01.500",
+                request_id=request_id,
+                log_type="RESPONSE",
+                status=200,
+                message='LOGGING RESPONSE\n[BODY RESPONSE]:\n{\n  "ok": true\n}',
+            )
+        )
     return GroupedLogEntry(request_id=request_id, entries=entries)
 
 
@@ -82,8 +108,9 @@ class ExportFilesTests(unittest.TestCase):
         self.assertIn('**Response Body:**\n\n```json\n{\n  "ok": true\n}\n```', content)
 
     def test_markdown_for_a_group_without_request_or_response(self):
-        export_markdown([make_group(with_request=False, with_response=False),
-                         make_group(request_id="")], self.path("out.md"))
+        export_markdown(
+            [make_group(with_request=False, with_response=False), make_group(request_id="")], self.path("out.md")
+        )
         content = self.read("out.md")
 
         self.assertIn("**Request Body:** (Không có)", content)
@@ -97,15 +124,20 @@ class ExportFilesTests(unittest.TestCase):
         rows = list(csv.reader(self.read("out.csv", "utf-8-sig").splitlines()))
 
         self.assertEqual(rows[0][:4], ["Số thứ tự", "File nguồn", "Dòng bắt đầu", "Dòng kết thúc"])
-        row = dict(zip(rows[0], rows[1]))
-        self.assertEqual((row["Số thứ tự"], row["File nguồn"], row["Dòng bắt đầu"], row["Dòng kết thúc"]), ("1", "a.log", "1", "2"))
+        row = dict(zip(rows[0], rows[1], strict=True))
+        self.assertEqual(
+            (row["Số thứ tự"], row["File nguồn"], row["Dòng bắt đầu"], row["Dòng kết thúc"]), ("1", "a.log", "1", "2")
+        )
         self.assertEqual((row["REQUEST-ID"], row["User ID"], row["Thời gian xử lý"]), (RID, "42", "1s 500ms"))
         self.assertEqual(row["Request Body"], '{"a": 1}')
         self.assertEqual(row["Response Body"], '{   "ok": true }')  # xuống dòng được thay bằng dấu cách
 
     def test_csv_bodies_are_cut_at_1000_characters(self):
         long_body = '{"k": "' + "x" * 3000 + '"}'
-        group = GroupedLogEntry(request_id=RID, entries=[make_entry(1, request_id=RID, log_type="REQUEST", message="[BODY REQUEST]:\n" + long_body)])
+        group = GroupedLogEntry(
+            request_id=RID,
+            entries=[make_entry(1, request_id=RID, log_type="REQUEST", message="[BODY REQUEST]:\n" + long_body)],
+        )
         export_csv([group], self.path("out.csv"))
         row = list(csv.reader(self.read("out.csv", "utf-8-sig").splitlines()))[1]
 

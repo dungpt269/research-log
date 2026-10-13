@@ -95,7 +95,9 @@ research-log/
 │   ├── group_entries.py       # Nhóm entries theo REQUEST-ID
 │   ├── cancellation.py        # Hủy tác vụ chạy lâu
 │   └── logger.py              # Cấu hình logging
-└── tests/                     # Bộ test (unittest)
+├── tests/                     # Bộ test (unittest)
+├── pyproject.toml             # Cấu hình black và ruff
+└── requirements-dev.txt       # Công cụ cho người phát triển (black, ruff)
 ```
 
 ## Chạy Test
@@ -105,6 +107,16 @@ python -m unittest discover -s tests -t . -v
 ```
 
 Các test giao diện chạy ở chế độ Qt `offscreen` nên không hiện cửa sổ nào.
+
+## Định Dạng Và Kiểm Tra Mã
+
+Dành cho người phát triển. Cài công cụ rồi chạy từ thư mục gốc (cấu hình trong `pyproject.toml`, độ dài dòng tối đa 120):
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m black .          # định dạng mã
+python -m ruff check .     # kiểm tra lỗi (import/biến không dùng, lỗi cú pháp, các lỗi hay gặp...)
+```
 
 ## Yêu Cầu
 

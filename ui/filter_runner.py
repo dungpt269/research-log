@@ -1,6 +1,7 @@
 """
 Chạy lọc và nhóm log ở thread nền để giao diện không bị đứng
 """
+
 import threading
 from typing import Optional
 
@@ -50,7 +51,8 @@ class FilterRunner(QObject):
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
         self._thread = threading.Thread(
-            target=self._run, args=(generation, log_filter.snapshot(), cancel_event), daemon=True)
+            target=self._run, args=(generation, log_filter.snapshot(), cancel_event), daemon=True
+        )
         self._thread.start()
         return generation
 

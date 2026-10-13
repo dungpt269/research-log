@@ -1,6 +1,7 @@
 """
 Mô hình dữ liệu cho log entry
 """
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -10,6 +11,7 @@ from typing import Optional
 @dataclass(slots=True)
 class LogEntry:
     """Đại diện cho một dòng log entry"""
+
     line_number: int
     timestamp: datetime
     level: str

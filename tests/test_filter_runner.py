@@ -1,6 +1,7 @@
 """
 Test cho ui/filter_runner.py (lọc và nhóm ở thread nền)
 """
+
 import os
 import threading
 import types
@@ -17,6 +18,7 @@ except ImportError:  # pragma: no cover
 
     def pyqtSlot(*args, **kwargs):
         return lambda function: function
+
 
 from core.log_filter import LogFilter
 from tests.helpers import build_indexer, make_entry, wait_until
@@ -82,17 +84,20 @@ class FilterRunnerTests(unittest.TestCase):
 
     def setUp(self):
         from ui.filter_runner import FilterRunner
+
         self.runner = FilterRunner()
         self.receiver = Receiver()
         self.runner.finished.connect(self.receiver.on_finished)
         self.runner.failed.connect(self.receiver.on_failed)
         self.addCleanup(self.runner.cancel, True)
 
-        self.indexer = build_indexer([
-            make_entry(1, level="INFO", time="10:00:00.000"),
-            make_entry(2, level="ERROR", time="10:00:01.000", request_id=RID, log_type="REQUEST"),
-            make_entry(3, level="INFO", time="10:00:02.000", request_id=RID, log_type="RESPONSE"),
-        ])
+        self.indexer = build_indexer(
+            [
+                make_entry(1, level="INFO", time="10:00:00.000"),
+                make_entry(2, level="ERROR", time="10:00:01.000", request_id=RID, log_type="REQUEST"),
+                make_entry(3, level="INFO", time="10:00:02.000", request_id=RID, log_type="RESPONSE"),
+            ]
+        )
 
     def settle(self):
         """Cho các signal đang chờ trong hàng đợi sự kiện được xử lý"""

@@ -1,6 +1,7 @@
 """
 Logic lọc log entries
 """
+
 import copy
 import re
 import threading
@@ -14,14 +15,14 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_WHITESPACE_RE = re.compile(r'\s+')
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 class LogFilter:
     """Quản lý và áp dụng các bộ lọc"""
 
     # log_type chứa request body (khớp với cách LogViewer tách khung Request)
-    REQUEST_LOG_TYPES = ('REQUEST', 'PAYLOAD')
+    REQUEST_LOG_TYPES = ("REQUEST", "PAYLOAD")
 
     def __init__(self, indexer: LogIndexer):
         self.indexer = indexer
@@ -298,8 +299,9 @@ class LogFilter:
                 result |= indices
         return result
 
-    def _get_request_ids_by_request_search(self, search_text: str,
-                                           cancel_event: Optional[threading.Event] = None) -> Set[str]:
+    def _get_request_ids_by_request_search(
+        self, search_text: str, cancel_event: Optional[threading.Event] = None
+    ) -> Set[str]:
         """Lấy các REQUEST-IDs có chứa search_text trong request/payload (không tìm trong response)"""
         result = set()
         search_lower = search_text.lower()
@@ -314,8 +316,9 @@ class LogFilter:
 
         return result
 
-    def _get_request_ids_by_response_search(self, search_text: str,
-                                            cancel_event: Optional[threading.Event] = None) -> Set[str]:
+    def _get_request_ids_by_response_search(
+        self, search_text: str, cancel_event: Optional[threading.Event] = None
+    ) -> Set[str]:
         """
         Lấy các REQUEST-IDs có chứa search_text trong response.
 
@@ -329,7 +332,7 @@ class LogFilter:
 
         # Normalize search text: loại bỏ khoảng trắng thừa để tìm được dù format khác nhau
         # Ví dụ: "examinationLotId": 62234 vs "examinationLotId":62234
-        search_normalized = _WHITESPACE_RE.sub(' ', search_lower.strip())
+        search_normalized = _WHITESPACE_RE.sub(" ", search_lower.strip())
         # Chuỗi tìm kiếm không có khoảng trắng nào thì normalize nội dung không làm thay đổi kết quả so khớp
         needs_normalization = _WHITESPACE_RE.search(search_lower) is not None
 
@@ -339,7 +342,7 @@ class LogFilter:
         response_request_ids = {
             entry.request_id
             for entry in iter_cancellable(entries, cancel_event)
-            if entry.request_id and (entry.log_type == 'RESPONSE' or entry.status is not None)
+            if entry.request_id and (entry.log_type == "RESPONSE" or entry.status is not None)
         }
 
         # Tìm kiếm trong tất cả entries cùng REQUEST-ID
@@ -353,10 +356,16 @@ class LogFilter:
                 search_content = search_content.lower()
 
                 if search_lower in search_content or (
-                        needs_normalization and search_normalized in _WHITESPACE_RE.sub(' ', search_content)):
+                    needs_normalization and search_normalized in _WHITESPACE_RE.sub(" ", search_content)
+                ):
                     result.add(request_id)
                     break  # Đã tìm thấy, không cần tìm tiếp trong REQUEST-ID này
 
-        logger.debug("_get_request_ids_by_response_search: found %d REQUEST-IDs matching %r "
-                     "(%d REQUEST-IDs have RESPONSE entries)", len(result), search_text, len(response_request_ids))
+        logger.debug(
+            "_get_request_ids_by_response_search: found %d REQUEST-IDs matching %r "
+            "(%d REQUEST-IDs have RESPONSE entries)",
+            len(result),
+            search_text,
+            len(response_request_ids),
+        )
         return result

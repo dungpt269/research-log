@@ -1,6 +1,7 @@
 """
 Màu sắc, font và stylesheet dùng chung của giao diện
 """
+
 from PyQt6.QtGui import QFont
 
 # ---------- Bảng lọc (theme tối) ----------

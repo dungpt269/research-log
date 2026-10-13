@@ -1,9 +1,17 @@
 """
 Trình xem log
 """
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTableView,
-                             QLabel, QTextEdit, QSplitter, QHeaderView,
-                             QAbstractItemView)
+
+from PyQt6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QTableView,
+    QLabel,
+    QTextEdit,
+    QSplitter,
+    QHeaderView,
+    QAbstractItemView,
+)
 from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex
 from PyQt6.QtGui import QColor, QPalette
 from typing import List
@@ -20,42 +28,52 @@ logger = get_logger(__name__)
 
 class LogTableModel(QAbstractTableModel):
     """Model cho bảng log - hiển thị grouped entries (mỗi entry là một request)"""
-    
+
     def __init__(self, grouped_entries: List[GroupedLogEntry] = None):
         super().__init__()
         self.grouped_entries: List[GroupedLogEntry] = grouped_entries or []
-        self._column_headers = ["Thời gian", "REQUEST-ID", "Method", "Path", "Số dòng log", "Status", 
-                                "File nguồn", "Dòng bắt đầu", "Dòng kết thúc", "Thời gian xử lý"]
-    
+        self._column_headers = [
+            "Thời gian",
+            "REQUEST-ID",
+            "Method",
+            "Path",
+            "Số dòng log",
+            "Status",
+            "File nguồn",
+            "Dòng bắt đầu",
+            "Dòng kết thúc",
+            "Thời gian xử lý",
+        ]
+
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
         count = len(self.grouped_entries)
         # Debug
         if count > 0 and count < 10:
             logger.debug(f"LogTableModel.rowCount: {count} grouped entries")
         return count
-    
+
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return len(self._column_headers)
-    
+
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
             return self._column_headers[section]
         return None
-    
+
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
-        
+
         row = index.row()
         if row >= len(self.grouped_entries):
             # Debug
             if row < len(self.grouped_entries) + 10:  # Chỉ debug cho vài dòng đầu
                 logger.debug(f"LogTableModel.data: row {row} >= len(grouped_entries) {len(self.grouped_entries)}")
             return None
-        
+
         grouped_entry = self.grouped_entries[row]
         col = index.column()
-        
+
         if role == Qt.ItemDataRole.DisplayRole:
             if col == 0:  # Thời gian
                 if grouped_entry.first_timestamp:
@@ -82,7 +100,7 @@ class LogTableModel(QAbstractTableModel):
                 return str(end_line) if end_line is not None else ""
             elif col == 9:  # Thời gian xử lý
                 return grouped_entry.get_processing_time()
-        
+
         # UserRole để sorting - trả về giá trị gốc
         elif role == Qt.ItemDataRole.UserRole:
             if col == 0:  # Thời gian - trả về datetime object hoặc None
@@ -107,7 +125,7 @@ class LogTableModel(QAbstractTableModel):
                 return grouped_entry.get_end_line() or 0
             elif col == 9:  # Thời gian xử lý - trả về milliseconds để sort
                 return grouped_entry.get_processing_time_ms()
-        
+
         elif role == Qt.ItemDataRole.ForegroundRole:
             # Màu chữ theo status hoặc level
             if grouped_entry.status:
@@ -116,12 +134,12 @@ class LogTableModel(QAbstractTableModel):
                 elif grouped_entry.status >= 400:
                     return QColor(180, 100, 0)  # Cam đậm cho lỗi client
             # Nếu có ERROR level trong entries
-            if 'ERROR' in grouped_entry.levels:
+            if "ERROR" in grouped_entry.levels:
                 return QColor(200, 0, 0)  # Đỏ đậm
-            elif 'WARN' in grouped_entry.levels:
+            elif "WARN" in grouped_entry.levels:
                 return QColor(180, 100, 0)  # Cam đậm
             return QColor(0, 0, 0)  # Đen mặc định
-        
+
         elif role == Qt.ItemDataRole.BackgroundRole:
             # Màu nền theo status hoặc level
             if grouped_entry.status:
@@ -129,11 +147,11 @@ class LogTableModel(QAbstractTableModel):
                     return QColor(255, 230, 230)  # Đỏ nhạt
                 elif grouped_entry.status >= 400:
                     return QColor(255, 250, 230)  # Vàng nhạt
-            if 'ERROR' in grouped_entry.levels:
+            if "ERROR" in grouped_entry.levels:
                 return QColor(255, 230, 230)  # Đỏ nhạt
-            elif 'WARN' in grouped_entry.levels:
+            elif "WARN" in grouped_entry.levels:
                 return QColor(255, 250, 230)  # Vàng nhạt
-        
+
         elif role == Qt.ItemDataRole.ToolTipRole:
             # Tooltip hiển thị thông tin đầy đủ
             tooltip = f"REQUEST-ID: {grouped_entry.get_display_request_id()}\n"
@@ -143,70 +161,44 @@ class LogTableModel(QAbstractTableModel):
             tooltip += f"Status: {grouped_entry.status if grouped_entry.status else 'N/A'}\n"
             tooltip += f"Levels: {', '.join(grouped_entry.levels)}"
             return tooltip
-        
+
         return None
-    
+
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder):
         """Sort model theo column"""
         if column < 0 or column >= len(self._column_headers):
             return
-        
-        reverse = (order == Qt.SortOrder.DescendingOrder)
-        
+
+        reverse = order == Qt.SortOrder.DescendingOrder
+
         if column == 0:  # Thời gian - sort theo datetime
             self.grouped_entries.sort(
-                key=lambda e: e.first_timestamp if e.first_timestamp else datetime.min,
-                reverse=reverse
+                key=lambda e: e.first_timestamp if e.first_timestamp else datetime.min, reverse=reverse
             )
         elif column == 4:  # Số dòng log - sort theo số
-            self.grouped_entries.sort(
-                key=lambda e: len(e.entries),
-                reverse=reverse
-            )
+            self.grouped_entries.sort(key=lambda e: len(e.entries), reverse=reverse)
         elif column == 5:  # Status - sort theo số
-            self.grouped_entries.sort(
-                key=lambda e: e.status if e.status else 0,
-                reverse=reverse
-            )
+            self.grouped_entries.sort(key=lambda e: e.status if e.status else 0, reverse=reverse)
         else:  # Các cột khác - sort theo string
             if column == 1:  # REQUEST-ID
-                self.grouped_entries.sort(
-                    key=lambda e: e.request_id if e.request_id else "",
-                    reverse=reverse
-                )
+                self.grouped_entries.sort(key=lambda e: e.request_id if e.request_id else "", reverse=reverse)
             elif column == 2:  # Method
-                self.grouped_entries.sort(
-                    key=lambda e: e.get_display_method(),
-                    reverse=reverse
-                )
+                self.grouped_entries.sort(key=lambda e: e.get_display_method(), reverse=reverse)
             elif column == 3:  # Path
-                self.grouped_entries.sort(
-                    key=lambda e: e.get_display_path(),
-                    reverse=reverse
-                )
+                self.grouped_entries.sort(key=lambda e: e.get_display_path(), reverse=reverse)
             elif column == 6:  # File nguồn
                 self.grouped_entries.sort(
-                    key=lambda e: ", ".join(e.get_source_files()) if e.get_source_files() else "",
-                    reverse=reverse
+                    key=lambda e: ", ".join(e.get_source_files()) if e.get_source_files() else "", reverse=reverse
                 )
             elif column == 7:  # Dòng bắt đầu
-                self.grouped_entries.sort(
-                    key=lambda e: e.get_start_line() or 0,
-                    reverse=reverse
-                )
+                self.grouped_entries.sort(key=lambda e: e.get_start_line() or 0, reverse=reverse)
             elif column == 8:  # Dòng kết thúc
-                self.grouped_entries.sort(
-                    key=lambda e: e.get_end_line() or 0,
-                    reverse=reverse
-                )
+                self.grouped_entries.sort(key=lambda e: e.get_end_line() or 0, reverse=reverse)
             elif column == 9:  # Thời gian xử lý
-                self.grouped_entries.sort(
-                    key=lambda e: e.get_processing_time_ms(),
-                    reverse=reverse
-                )
-        
+                self.grouped_entries.sort(key=lambda e: e.get_processing_time_ms(), reverse=reverse)
+
         self.layoutChanged.emit()
-    
+
     def set_grouped_entries(self, grouped_entries: List[GroupedLogEntry]):
         """Cập nhật grouped entries"""
         logger.debug(f"LogTableModel.set_grouped_entries: Setting {len(grouped_entries)} grouped entries")
@@ -214,7 +206,7 @@ class LogTableModel(QAbstractTableModel):
         self.grouped_entries = grouped_entries
         self.endResetModel()
         logger.debug(f"LogTableModel: After reset, rowCount() = {self.rowCount()}")
-    
+
     def get_grouped_entries(self) -> List[GroupedLogEntry]:
         """Lấy grouped entries hiện tại (sau khi sort)"""
         return self.grouped_entries
@@ -222,13 +214,13 @@ class LogTableModel(QAbstractTableModel):
 
 class LogViewer(QWidget):
     """Trình xem log với bảng và chi tiết"""
-    
+
     def __init__(self):
         super().__init__()
         self.current_grouped_entries: List[GroupedLogEntry] = []
         self.all_entries: List[LogEntry] = []  # Tất cả entries (chưa filter) để tìm related entries
         self._setup_ui()
-    
+
     def _setup_ui(self):
         """Thiết lập giao diện"""
         layout = QVBoxLayout(self)
@@ -272,8 +264,9 @@ class LogViewer(QWidget):
 
         # Độ rộng cột tự co giãn theo nội dung (trừ cột "Thời gian xử lý" ở cuối)
         header = self.table_view.horizontalHeader()
-        # Qt tính độ rộng cột bằng cách gọi data() cho số hàng này (mặc định 1000). Mỗi lần đổi bộ lọc phải tính lại cho
-        # 9 cột nên với giá trị mặc định tốn ~190ms trên main thread, còn 100 hàng đầu thì ~20ms mà độ rộng gần như không đổi.
+        # Qt tính độ rộng cột bằng cách gọi data() cho số hàng này (mặc định 1000). Mỗi lần đổi bộ lọc phải tính lại
+        # cho 9 cột nên với giá trị mặc định tốn ~190ms trên main thread, còn 100 hàng đầu thì ~20ms mà độ rộng
+        # gần như không đổi.
         header.setResizeContentsPrecision(100)
         for column in range(self.table_model.columnCount() - 1):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
@@ -332,15 +325,15 @@ class LogViewer(QWidget):
     def set_entries(self, entries: List[LogEntry], all_entries: List[LogEntry] = None):
         """Thiết lập entries để hiển thị - sẽ nhóm theo REQUEST-ID từ TẤT CẢ entries"""
         from utils.group_entries import group_entries_by_request_id
-        
+
         # Lưu tất cả entries để tìm related entries
         if all_entries is not None:
             self.all_entries = all_entries
         else:
             # Nếu không có all_entries, dùng entries
             self.all_entries = entries
-        
-        # Nhóm entries theo REQUEST-ID: 
+
+        # Nhóm entries theo REQUEST-ID:
         # - entries: filtered entries (để xác định grouped entries nào cần hiển thị)
         # - all_entries: tất cả entries (để group đầy đủ tất cả log của mỗi request)
         grouped_entries = group_entries_by_request_id(entries, self.all_entries)
@@ -359,7 +352,7 @@ class LogViewer(QWidget):
         # Scroll to top
         if grouped_entries:
             self.table_view.scrollToTop()
-    
+
     def _on_selection_changed(self):
         """Khi selection thay đổi"""
         selected = self.table_view.selectionModel().selectedRows()
@@ -368,13 +361,13 @@ class LogViewer(QWidget):
             self.response_text.clear()
             self.full_log_text.clear()
             return
-        
+
         row = selected[0].row()
         if row < len(self.current_grouped_entries):
             grouped_entry = self.current_grouped_entries[row]
             # Hiển thị tất cả entries trong grouped entry
             self._show_grouped_entry_detail(grouped_entry)
-    
+
     def _show_grouped_entry_detail(self, grouped_entry: GroupedLogEntry):
         """Hiển thị chi tiết grouped entry (tất cả log cùng REQUEST-ID)"""
         entries = sorted(grouped_entry.entries, key=lambda e: e.line_number)
@@ -385,9 +378,8 @@ class LogViewer(QWidget):
         self.response_text.setPlainText(extract_body_json(response_entries) or "(Không có JSON trong response)")
 
         # setPlainText hiển thị nguyên văn nên không được escape HTML (escape sẽ làm hiện "&lt;", "&amp;"...)
-        self.full_log_text.setPlainText('\n'.join(e.raw_line if e.raw_line else e.message for e in entries))
+        self.full_log_text.setPlainText("\n".join(e.raw_line if e.raw_line else e.message for e in entries))
 
     def clear(self):
         """Xóa tất cả entries"""
         self.set_entries([])
-    

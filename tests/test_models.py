@@ -1,6 +1,7 @@
 """
 Test cho models/log_entry.py và models/grouped_log_entry.py
 """
+
 import unittest
 
 from models.grouped_log_entry import GroupedLogEntry
@@ -24,22 +25,51 @@ class LogEntryTests(unittest.TestCase):
 class GroupedLogEntrySummaryTests(unittest.TestCase):
     def setUp(self):
         # Cố tình đưa vào không theo thứ tự thời gian và số dòng
-        self.group = GroupedLogEntry(request_id=RID, entries=[
-            make_entry(30, time="10:00:02.500", request_id=RID, log_type="RESPONSE", status=500, level="ERROR",
-                       source_file="b.log", user_id="7"),
-            make_entry(10, time="10:00:00.000", request_id=RID, log_type="REQUEST", level="INFO", method="POST",
-                       path="/api/x", source_file="a.log", user_id="42"),
-            make_entry(20, time="10:00:01.000", request_id=RID, level="DEBUG", method="GET", path="/api/other",
-                       source_file="a.log"),
-        ])
+        self.group = GroupedLogEntry(
+            request_id=RID,
+            entries=[
+                make_entry(
+                    30,
+                    time="10:00:02.500",
+                    request_id=RID,
+                    log_type="RESPONSE",
+                    status=500,
+                    level="ERROR",
+                    source_file="b.log",
+                    user_id="7",
+                ),
+                make_entry(
+                    10,
+                    time="10:00:00.000",
+                    request_id=RID,
+                    log_type="REQUEST",
+                    level="INFO",
+                    method="POST",
+                    path="/api/x",
+                    source_file="a.log",
+                    user_id="42",
+                ),
+                make_entry(
+                    20,
+                    time="10:00:01.000",
+                    request_id=RID,
+                    level="DEBUG",
+                    method="GET",
+                    path="/api/other",
+                    source_file="a.log",
+                ),
+            ],
+        )
 
     def test_entries_are_sorted_by_time(self):
         self.assertEqual([e.line_number for e in self.group.entries], [10, 20, 30])
 
     def test_aggregates(self):
         g = self.group
-        self.assertEqual((g.first_timestamp.strftime("%H:%M:%S.%f")[:-3], g.last_timestamp.strftime("%H:%M:%S.%f")[:-3]),
-                         ("10:00:00.000", "10:00:02.500"))
+        self.assertEqual(
+            (g.first_timestamp.strftime("%H:%M:%S.%f")[:-3], g.last_timestamp.strftime("%H:%M:%S.%f")[:-3]),
+            ("10:00:00.000", "10:00:02.500"),
+        )
         self.assertEqual(list(g.methods), ["GET", "POST"])
         self.assertEqual(list(g.paths), ["/api/other", "/api/x"])
         self.assertEqual(list(g.levels), ["DEBUG", "ERROR", "INFO"])
@@ -55,15 +85,23 @@ class GroupedLogEntrySummaryTests(unittest.TestCase):
         self.assertEqual(g.get_display_path(), "/api/x")
 
     def test_display_values_fall_back_when_there_is_no_request_entry(self):
-        g = GroupedLogEntry(request_id=RID, entries=[
-            make_entry(1, time="10:00:00.000", request_id=RID, method="PUT", path="/p"),
-            make_entry(2, time="10:00:01.000", request_id=RID, method="GET", path="/a"),
-        ])
+        g = GroupedLogEntry(
+            request_id=RID,
+            entries=[
+                make_entry(1, time="10:00:00.000", request_id=RID, method="PUT", path="/p"),
+                make_entry(2, time="10:00:01.000", request_id=RID, method="GET", path="/a"),
+            ],
+        )
         self.assertEqual((g.get_display_method(), g.get_display_path()), ("GET", "/a"))
 
     def test_short_processing_time_format(self):
-        g = GroupedLogEntry(request_id=RID, entries=[
-            make_entry(1, time="10:00:00.000", request_id=RID), make_entry(2, time="10:00:00.120", request_id=RID)])
+        g = GroupedLogEntry(
+            request_id=RID,
+            entries=[
+                make_entry(1, time="10:00:00.000", request_id=RID),
+                make_entry(2, time="10:00:00.120", request_id=RID),
+            ],
+        )
         self.assertEqual(g.get_processing_time(), "120ms")
 
     def test_getters_return_cached_values_not_recomputed_ones(self):
@@ -78,7 +116,9 @@ class SingleEntryGroupTests(unittest.TestCase):
     """Nhóm một entry đi theo đường nhanh, kết quả phải giống nhóm nhiều entry"""
 
     def test_plain_entry(self):
-        g = GroupedLogEntry(request_id="", entries=[make_entry(5, time="10:00:03.000", level="WARN", source_file="a.log")])
+        g = GroupedLogEntry(
+            request_id="", entries=[make_entry(5, time="10:00:03.000", level="WARN", source_file="a.log")]
+        )
 
         self.assertEqual(g.get_display_request_id(), "(No REQUEST-ID)")
         self.assertEqual((g.get_start_line(), g.get_end_line()), (5, 5))
@@ -92,9 +132,13 @@ class SingleEntryGroupTests(unittest.TestCase):
         self.assertEqual(g.first_timestamp, g.last_timestamp)
 
     def test_response_entry_sets_status_and_request_entry_sets_display_values(self):
-        response = GroupedLogEntry(request_id=RID, entries=[make_entry(1, request_id=RID, log_type="RESPONSE", status=404)])
-        request = GroupedLogEntry(request_id=RID, entries=[
-            make_entry(2, request_id=RID, log_type="REQUEST", method="DELETE", path="/x", user_id="9")])
+        response = GroupedLogEntry(
+            request_id=RID, entries=[make_entry(1, request_id=RID, log_type="RESPONSE", status=404)]
+        )
+        request = GroupedLogEntry(
+            request_id=RID,
+            entries=[make_entry(2, request_id=RID, log_type="REQUEST", method="DELETE", path="/x", user_id="9")],
+        )
 
         self.assertEqual(response.status, 404)
         self.assertEqual((request.get_display_method(), request.get_display_path()), ("DELETE", "/x"))

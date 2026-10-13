@@ -1,6 +1,7 @@
 """
 Đọc file log hiệu quả với background thread
 """
+
 import os
 import threading
 from typing import List, Callable, Optional
@@ -31,13 +32,16 @@ class LogReader:
         self._stop_event = threading.Event()
         self._progress_callback: Optional[Callable[[float, str], None]] = None
         self._complete_callback: Optional[Callable[[int], None]] = None
-    
-    def load_files(self, file_paths: List[str], 
-                   progress_callback: Optional[Callable[[float, str], None]] = None,
-                   complete_callback: Optional[Callable[[int], None]] = None):
+
+    def load_files(
+        self,
+        file_paths: List[str],
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+        complete_callback: Optional[Callable[[int], None]] = None,
+    ):
         """
         Load files trong background thread
-        
+
         Args:
             file_paths: Danh sách đường dẫn file log
             progress_callback: Callback để update progress (progress: float, message: str) -> None
@@ -45,7 +49,7 @@ class LogReader:
         """
         if self.is_loading:
             return
-        
+
         self._progress_callback = progress_callback
         self._complete_callback = complete_callback
         self._stop_event.clear()
@@ -55,7 +59,7 @@ class LogReader:
         self._thread = threading.Thread(target=self._load_files_thread, args=(file_paths,))
         self._thread.daemon = True
         self._thread.start()
-    
+
     def _load_files_thread(self, file_paths: List[str]):
         """Thread function để load files. complete_callback luôn được gọi (kể cả khi có lỗi) ở cuối hàm."""
         self.indexer.clear()
@@ -79,8 +83,9 @@ class LogReader:
                 percent = int(fraction * 100)
                 if percent != last_percent[0] and self._progress_callback:
                     last_percent[0] = percent
-                    self._safe_callback(self._progress_callback, self.PARSE_PROGRESS_SHARE * fraction,
-                                        f"Đang đọc: {file_name}")
+                    self._safe_callback(
+                        self._progress_callback, self.PARSE_PROGRESS_SHARE * fraction, f"Đang đọc: {file_name}"
+                    )
 
             for file_idx, file_path in enumerate(file_paths):
                 if self._stop_event.is_set():
@@ -93,9 +98,12 @@ class LogReader:
                 entry_count = 0
                 try:
                     for entry in parse_log_file(
-                            file_path,
-                            progress_callback=lambda read, _total, i=file_idx, n=file_name: report_parse_progress(read, i, n),
-                            should_stop=self._stop_event.is_set):
+                        file_path,
+                        progress_callback=lambda read, _total, i=file_idx, n=file_name: report_parse_progress(
+                            read, i, n
+                        ),
+                        should_stop=self._stop_event.is_set,
+                    ):
                         if entry:  # Chỉ thêm entry hợp lệ
                             self.indexer.add_entry(entry)
                             entry_count += 1
@@ -134,7 +142,7 @@ class LogReader:
                 self._safe_callback(self._complete_callback, self.total_entries)
             else:
                 logger.warning("No complete_callback set!")
-    
+
     @staticmethod
     def _file_size(path: str) -> int:
         try:
@@ -152,13 +160,13 @@ class LogReader:
             callback(*args, **kwargs)
         except Exception as e:
             logger.error(f"Error in callback: {e}", exc_info=True)
-    
+
     def stop_loading(self):
         """Dừng quá trình loading"""
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
-    
+
     def clear(self):
         """Xóa tất cả data"""
         self.stop_loading()
@@ -166,4 +174,3 @@ class LogReader:
         self.loaded_files.clear()
         self.errors.clear()
         self.total_entries = 0
-

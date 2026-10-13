@@ -1,6 +1,7 @@
 """
 Utility để nhóm log entries theo REQUEST-ID
 """
+
 import threading
 from typing import List, Dict, Hashable, Optional
 from datetime import datetime
@@ -21,8 +22,9 @@ def _group_key(entry: LogEntry) -> Hashable:
     return id(entry)
 
 
-def group_entries_by_request_id(entries: List[LogEntry], all_entries: List[LogEntry] = None,
-                                cancel_event: Optional[threading.Event] = None) -> List[GroupedLogEntry]:
+def group_entries_by_request_id(
+    entries: List[LogEntry], all_entries: List[LogEntry] = None, cancel_event: Optional[threading.Event] = None
+) -> List[GroupedLogEntry]:
     """
     Nhóm các log entries theo REQUEST-ID
 

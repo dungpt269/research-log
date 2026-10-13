@@ -1,6 +1,7 @@
 """
 Test cho utils/cancellation.py
 """
+
 import threading
 import unittest
 
@@ -36,7 +37,7 @@ class CancellationTests(unittest.TestCase):
         event = threading.Event()
         consumed = 0
         with self.assertRaises(OperationCancelled):
-            for item in iter_cancellable(range(10 * (CHECK_INTERVAL_MASK + 1)), event):
+            for _ in iter_cancellable(range(10 * (CHECK_INTERVAL_MASK + 1)), event):
                 consumed += 1
                 if consumed == 100:
                     event.set()

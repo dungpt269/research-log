@@ -1,6 +1,7 @@
 """
 Mô hình dữ liệu cho grouped log entry (nhiều log cùng REQUEST-ID)
 """
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Optional, Sequence
@@ -10,6 +11,7 @@ from models.log_entry import LogEntry
 @dataclass(slots=True)
 class GroupedLogEntry:
     """Đại diện cho một nhóm log entries cùng REQUEST-ID"""
+
     request_id: str
     entries: List[LogEntry] = field(default_factory=list)
 
@@ -48,7 +50,7 @@ class GroupedLogEntry:
             self._source_files = (entry.source_file,) if entry.source_file else ()
             self._user_ids = (entry.user_id,) if entry.user_id else ()
             self._start_line = self._end_line = entry.line_number
-            if entry.log_type == 'RESPONSE' and entry.status:
+            if entry.log_type == "RESPONSE" and entry.status:
                 self.status = entry.status
             self._display_method = entry.method or ""
             self._display_path = entry.path or ""
@@ -86,10 +88,10 @@ class GroupedLogEntry:
                 end_line = line_number
 
             # Lấy status từ RESPONSE entry đầu tiên có status
-            if self.status is None and entry.log_type == 'RESPONSE' and entry.status:
+            if self.status is None and entry.log_type == "RESPONSE" and entry.status:
                 self.status = entry.status
 
-            if entry.log_type == 'REQUEST':
+            if entry.log_type == "REQUEST":
                 if request_method is None and entry.method:
                     request_method = entry.method
                 if request_path is None and entry.path:
@@ -123,7 +125,7 @@ class GroupedLogEntry:
     def get_all_raw_lines(self) -> str:
         """Lấy tất cả raw lines của các entries, sắp xếp theo line_number"""
         sorted_entries = sorted(self.entries, key=lambda e: e.line_number)
-        return '\n'.join(e.raw_line if e.raw_line else e.message for e in sorted_entries)
+        return "\n".join(e.raw_line if e.raw_line else e.message for e in sorted_entries)
 
     def get_processing_time(self) -> str:
         """

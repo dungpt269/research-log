@@ -1,10 +1,11 @@
 """
 Tiện ích để hủy một tác vụ chạy lâu (lọc, nhóm...) từ thread khác
 """
+
 import threading
 from typing import Iterable, Iterator, Optional, TypeVar
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 # Chỉ kiểm tra cờ hủy mỗi 16384 phần tử để chi phí không đáng kể
 CHECK_INTERVAL_MASK = 0x3FFF

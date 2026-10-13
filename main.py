@@ -4,6 +4,7 @@
 Ứng dụng Desktop Nghiên Cứu Log
 Entry point của ứng dụng
 """
+
 import sys
 
 # Ứng dụng dùng dataclass(slots=True) nên cần Python 3.10+; báo rõ ràng thay vì để lỗi import khó hiểu
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 # Setup logging trước khi import các modules khác
 from utils.logger import setup_logging, get_logger
+
 setup_logging(debug_mode=False)  # Set True để bật debug logs khi cần debug
 
 from ui.main_window import MainWindow
@@ -48,8 +50,7 @@ def _handle_uncaught_exception(exc_type, exc_value, exc_traceback):
     _showing_error_dialog = True
     try:
         details = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-        box = QMessageBox(QMessageBox.Icon.Critical, "Lỗi không mong đợi",
-                          f"{exc_type.__name__}: {exc_value}")
+        box = QMessageBox(QMessageBox.Icon.Critical, "Lỗi không mong đợi", f"{exc_type.__name__}: {exc_value}")
         box.setDetailedText(details)
         box.exec()
     finally:
@@ -66,11 +67,10 @@ def main():
     # Tạo và hiển thị cửa sổ chính
     window = MainWindow()
     window.show()
-    
+
     # Chạy ứng dụng
     sys.exit(app.exec())
 
 
 if __name__ == "__main__":
     main()
-

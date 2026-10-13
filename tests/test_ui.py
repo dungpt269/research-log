@@ -1,6 +1,7 @@
 """
 Test cho phần giao diện (chạy Qt ở chế độ offscreen, không hiện cửa sổ)
 """
+
 import logging
 import os
 import tempfile
@@ -30,10 +31,16 @@ class UiTestCase(unittest.TestCase):
 class LogViewerTests(UiTestCase):
     def setUp(self):
         from ui.log_viewer import LogViewer
+
         self.viewer = LogViewer()
         self.entries = [
-            make_entry(1, time="10:00:00.000", request_id=RID, log_type="REQUEST",
-                       message='LOGGING REQUEST\n[BODY REQUEST]:\n{"note": "a<b && c>d"}'),
+            make_entry(
+                1,
+                time="10:00:00.000",
+                request_id=RID,
+                log_type="REQUEST",
+                message='LOGGING REQUEST\n[BODY REQUEST]:\n{"note": "a<b && c>d"}',
+            ),
             make_entry(2, time="10:00:00.100", request_id=RID, message="List<String> & more"),
             make_entry(3, time="10:00:05.000", message="no request id here: Số thứ tự"),
         ]
@@ -84,6 +91,7 @@ class LogViewerTests(UiTestCase):
 class MainWindowTests(UiTestCase):
     def setUp(self):
         from ui.main_window import MainWindow
+
         self.window = MainWindow()
         self.window.log_filter = object()  # đánh dấu "đã có dữ liệu" để _export_results không chặn sớm
         self.window.log_viewer.set_entries([make_entry(1, request_id=RID)])
@@ -91,9 +99,11 @@ class MainWindowTests(UiTestCase):
     def test_export_failure_shows_error_dialog_instead_of_raising(self):
         with tempfile.TemporaryDirectory() as d:
             bad_path = os.path.join(d, "no-such-dir", "out.md")  # thư mục không tồn tại -> ghi file lỗi
-            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(bad_path, "")), \
-                    mock.patch.object(QMessageBox, "critical") as critical, \
-                    mock.patch.object(QMessageBox, "information") as information:
+            with (
+                mock.patch.object(QFileDialog, "getSaveFileName", return_value=(bad_path, "")),
+                mock.patch.object(QMessageBox, "critical") as critical,
+                mock.patch.object(QMessageBox, "information") as information,
+            ):
                 self.window._export_results()  # không được ném exception
 
         critical.assert_called_once()
@@ -102,9 +112,11 @@ class MainWindowTests(UiTestCase):
     def test_export_success_shows_confirmation(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "out.md")
-            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(path, "")), \
-                    mock.patch.object(QMessageBox, "critical") as critical, \
-                    mock.patch.object(QMessageBox, "information") as information:
+            with (
+                mock.patch.object(QFileDialog, "getSaveFileName", return_value=(path, "")),
+                mock.patch.object(QMessageBox, "critical") as critical,
+                mock.patch.object(QMessageBox, "information") as information,
+            ):
                 self.window._export_results()
             self.assertTrue(os.path.exists(path))
 
@@ -114,8 +126,11 @@ class MainWindowTests(UiTestCase):
     def test_load_with_one_unreadable_file_end_to_end(self):
         """Chạy đúng đường load của app: thread nền -> QMetaObject.invokeMethod -> slot trong main thread"""
         with tempfile.TemporaryDirectory() as d:
-            good = write_file(d, "good.log", log_line("10:00:00.000", "INFO", "hello") + "\n"
-                              + log_line("10:00:01.000", "ERROR", "boom") + "\n")
+            good = write_file(
+                d,
+                "good.log",
+                log_line("10:00:00.000", "INFO", "hello") + "\n" + log_line("10:00:01.000", "ERROR", "boom") + "\n",
+            )
             missing = os.path.join(d, "missing.log")
 
             with mock.patch.object(QMessageBox, "warning") as warning:
@@ -139,7 +154,8 @@ class MainWindowTests(UiTestCase):
 class UncaughtExceptionHookTests(UiTestCase):
     def test_hook_reports_error_and_resets_reentrancy_flag(self):
         import main
-        logging.getLogger('log_research_app').setLevel(logging.CRITICAL)  # import main gọi lại setup_logging
+
+        logging.getLogger("log_research_app").setLevel(logging.CRITICAL)  # import main gọi lại setup_logging
 
         with mock.patch.object(main, "QMessageBox") as message_box:
             try:
@@ -153,10 +169,13 @@ class UncaughtExceptionHookTests(UiTestCase):
 
     def test_hook_does_not_stack_dialogs(self):
         import main
-        logging.getLogger('log_research_app').setLevel(logging.CRITICAL)
 
-        with mock.patch.object(main, "QMessageBox") as message_box, \
-                mock.patch.object(main, "_showing_error_dialog", True):
+        logging.getLogger("log_research_app").setLevel(logging.CRITICAL)
+
+        with (
+            mock.patch.object(main, "QMessageBox") as message_box,
+            mock.patch.object(main, "_showing_error_dialog", True),
+        ):
             main._handle_uncaught_exception(ValueError, ValueError("again"), None)
 
         message_box.assert_not_called()
@@ -190,19 +209,37 @@ class MainWindowFilteringTests(UiTestCase):
 
     def setUp(self):
         from ui.main_window import MainWindow
+
         self.window = MainWindow()
         self.addCleanup(self.window.filter_runner.cancel, True)
         self.table = self.window.log_viewer.table_model
 
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.log = write_file(self._tmp.name, "app.log", (
-            log_line("10:00:00.000", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
-                     cls="j.e.api.LoggingFilter") + "\n[METHOD]: GET\n[PATH]: /p\n"
-            + log_line("10:00:00.500", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
-                       cls="j.e.api.LoggingFilter") + "\n"
-            + log_line("10:00:01.000", "INFO", "plain one") + "\n"
-            + log_line("10:00:02.000", "ERROR", "plain two") + "\n"))
+        self.log = write_file(
+            self._tmp.name,
+            "app.log",
+            (
+                log_line(
+                    "10:00:00.000",
+                    "INFO",
+                    f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
+                    cls="j.e.api.LoggingFilter",
+                )
+                + "\n[METHOD]: GET\n[PATH]: /p\n"
+                + log_line(
+                    "10:00:00.500",
+                    "INFO",
+                    f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
+                    cls="j.e.api.LoggingFilter",
+                )
+                + "\n"
+                + log_line("10:00:01.000", "INFO", "plain one")
+                + "\n"
+                + log_line("10:00:02.000", "ERROR", "plain two")
+                + "\n"
+            ),
+        )
 
     def load(self, path=None):
         self.window._load_files([path or self.log])
@@ -290,8 +327,10 @@ class MainWindowFilteringTests(UiTestCase):
 
         self.window._load_files([other])
 
-        self.assertTrue(wait_until(lambda: self.table.rowCount() == 1 and "Tổng: 1 entries" in self.status(), app=self.app),
-                        self.status())
+        self.assertTrue(
+            wait_until(lambda: self.table.rowCount() == 1 and "Tổng: 1 entries" in self.status(), app=self.app),
+            self.status(),
+        )
 
 
 class ParsedBlockDisplayTests(UiTestCase):
@@ -305,12 +344,30 @@ class ParsedBlockDisplayTests(UiTestCase):
 
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        path = write_file(self._tmp.name, "app.log", (
-            log_line("10:00:00.000", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
-                     cls="j.e.api.LoggingFilter") + "\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
-            + self.PRETTY + "\n"
-            + log_line("10:00:00.500", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
-                       cls="j.e.api.LoggingFilter") + "\n[BODY RESPONSE]:\n" + self.PRETTY + "\n"))
+        path = write_file(
+            self._tmp.name,
+            "app.log",
+            (
+                log_line(
+                    "10:00:00.000",
+                    "INFO",
+                    f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
+                    cls="j.e.api.LoggingFilter",
+                )
+                + "\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
+                + self.PRETTY
+                + "\n"
+                + log_line(
+                    "10:00:00.500",
+                    "INFO",
+                    f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200",
+                    cls="j.e.api.LoggingFilter",
+                )
+                + "\n[BODY RESPONSE]:\n"
+                + self.PRETTY
+                + "\n"
+            ),
+        )
         self.viewer = LogViewer()
         self.viewer.set_entries(list(parse_log_file(path)))
         self.group = self.viewer.table_model.get_grouped_entries()[0]
@@ -350,8 +407,11 @@ class LayoutAndStyleTests(UiTestCase):
         panel.grab()  # kích hoạt layout như khi hiển thị
 
         content = scroll.widget()
-        self.assertLessEqual(content.minimumSizeHint().width(), scroll.viewport().width(),
-                             "nội dung rộng hơn vùng hiển thị nên các khung bị cắt mép phải")
+        self.assertLessEqual(
+            content.minimumSizeHint().width(),
+            scroll.viewport().width(),
+            "nội dung rộng hơn vùng hiển thị nên các khung bị cắt mép phải",
+        )
         self.assertLessEqual(content.width(), scroll.viewport().width())
 
     def test_widgets_apply_their_stylesheets_without_qt_warnings(self):
@@ -378,8 +438,11 @@ class LayoutAndStyleTests(UiTestCase):
         panel = FilterPanel()
         panel._toggle_method("POST", True)
         shown = []
-        with mock.patch.object(QMenu, "exec", lambda menu, *args: shown.append(
-                [(action.text(), action.isChecked()) for action in menu.actions()])):
+        with mock.patch.object(
+            QMenu,
+            "exec",
+            lambda menu, *args: shown.append([(action.text(), action.isChecked()) for action in menu.actions()]),
+        ):
             panel._show_method_popup()
 
         self.assertEqual(shown, [[(m, m == "POST") for m in FilterPanel.HTTP_METHODS]])

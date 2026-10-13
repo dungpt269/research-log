@@ -1,0 +1,24 @@
+# Cấu hình công cụ định dạng và kiểm tra mã nguồn (không dùng để đóng gói).
+# Cách chạy: xem mục "Định Dạng Và Kiểm Tra Mã" trong README.md
+
+[tool.black]
+line-length = 120
+target-version = ["py310"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# E: pycodestyle, F: pyflakes (import/biến không dùng, tên chưa định nghĩa...), W: cảnh báo pycodestyle, B: bugbear
+select = ["E", "F", "W", "B"]
+ignore = [
+    # Các hàm ghi đè của Qt dùng QModelIndex() làm giá trị mặc định theo đúng chữ ký của Qt
+    "B008",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# main.py cố ý thực hiện kiểm tra phiên bản Python, thêm thư mục gốc vào sys.path và cấu hình logging trước khi import
+"main.py" = ["E402"]
+# Các test đặt QT_QPA_PLATFORM trước khi import PyQt6
+"tests/*" = ["E402"]

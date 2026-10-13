@@ -1,6 +1,7 @@
 """
 Test cho core/log_indexer.py và core/log_filter.py
 """
+
 import threading
 import unittest
 from datetime import datetime
@@ -21,11 +22,13 @@ def at(time: str) -> datetime:
 class TimeRangeTests(unittest.TestCase):
     def setUp(self):
         # Cố tình thêm không theo thứ tự thời gian để chắc chắn index tự sort
-        self.indexer = build_indexer([
-            make_entry(2, time="10:00:10.000"),
-            make_entry(1, time="10:00:00.000"),
-            make_entry(3, time="10:00:20.000"),
-        ])
+        self.indexer = build_indexer(
+            [
+                make_entry(2, time="10:00:10.000"),
+                make_entry(1, time="10:00:00.000"),
+                make_entry(3, time="10:00:20.000"),
+            ]
+        )
         self.filter = LogFilter(self.indexer)
 
     def apply(self, start, end):
@@ -62,12 +65,16 @@ class TimeRangeTests(unittest.TestCase):
 
 class RequestIdFilterTests(unittest.TestCase):
     def setUp(self):
-        self.filter = LogFilter(build_indexer([
-            make_entry(1, request_id=RID1),
-            make_entry(2, request_id=RID1),
-            make_entry(3, request_id=RID2),
-            make_entry(4),
-        ]))
+        self.filter = LogFilter(
+            build_indexer(
+                [
+                    make_entry(1, request_id=RID1),
+                    make_entry(2, request_id=RID1),
+                    make_entry(3, request_id=RID2),
+                    make_entry(4),
+                ]
+            )
+        )
 
     def apply(self, pattern):
         self.filter.set_request_id_filter(pattern)
@@ -88,11 +95,15 @@ class RequestIdFilterTests(unittest.TestCase):
 
 class LevelFilterTests(unittest.TestCase):
     def setUp(self):
-        self.filter = LogFilter(build_indexer([
-            make_entry(1, level="INFO"),
-            make_entry(2, level="ERROR"),
-            make_entry(3, level="WARN"),
-        ]))
+        self.filter = LogFilter(
+            build_indexer(
+                [
+                    make_entry(1, level="INFO"),
+                    make_entry(2, level="ERROR"),
+                    make_entry(3, level="WARN"),
+                ]
+            )
+        )
 
     def test_no_level_filter_by_default(self):
         self.assertIsNone(self.filter.levels)
@@ -130,13 +141,21 @@ class ParseKeywordTermsTests(unittest.TestCase):
 
 class KeywordSearchTests(unittest.TestCase):
     def setUp(self):
-        self.indexer = build_indexer([
-            make_entry(1, message="Unexpected failure\njava.lang.NullPointerException: boom\n\tat j.e.api.OrderService.run(OrderService.java:10)"),
-            make_entry(2, message="LOGGING REQUEST [REQUEST-ID]: abc [USER-ID]: 42"),
-            make_entry(3, message="order failed for user 7"),
-            make_entry(4, message="failed to load order"),
-            make_entry(5, level="ERROR", message="Batch started"),
-        ])
+        self.indexer = build_indexer(
+            [
+                make_entry(
+                    1,
+                    message=(
+                        "Unexpected failure\njava.lang.NullPointerException: boom\n"
+                        "\tat j.e.api.OrderService.run(OrderService.java:10)"
+                    ),
+                ),
+                make_entry(2, message="LOGGING REQUEST [REQUEST-ID]: abc [USER-ID]: 42"),
+                make_entry(3, message="order failed for user 7"),
+                make_entry(4, message="failed to load order"),
+                make_entry(5, level="ERROR", message="Batch started"),
+            ]
+        )
         self.filter = LogFilter(self.indexer)
 
     def search(self, keyword):
@@ -190,14 +209,27 @@ class KeywordSearchTests(unittest.TestCase):
 
 class RequestResponseSearchTests(unittest.TestCase):
     def setUp(self):
-        self.filter = LogFilter(build_indexer([
-            make_entry(1, request_id=RID1, log_type="REQUEST", message="LOGGING REQUEST\n{\"orderId\": 777}"),
-            make_entry(2, request_id=RID1, log_type="OTHER", message="processing"),
-            make_entry(3, request_id=RID1, log_type="RESPONSE", status=500,
-                       message="LOGGING RESPONSE\n{\"error\": \"order failed\"}"),
-            make_entry(4, request_id=RID2, log_type="PAYLOAD", message="LOGGING PAYLOAD\n{\"payload\": \"special\"}"),
-            make_entry(5, request_id=RID2, log_type="RESPONSE", status=200, message="LOGGING RESPONSE\n{\"ok\": true}"),
-        ]))
+        self.filter = LogFilter(
+            build_indexer(
+                [
+                    make_entry(1, request_id=RID1, log_type="REQUEST", message='LOGGING REQUEST\n{"orderId": 777}'),
+                    make_entry(2, request_id=RID1, log_type="OTHER", message="processing"),
+                    make_entry(
+                        3,
+                        request_id=RID1,
+                        log_type="RESPONSE",
+                        status=500,
+                        message='LOGGING RESPONSE\n{"error": "order failed"}',
+                    ),
+                    make_entry(
+                        4, request_id=RID2, log_type="PAYLOAD", message='LOGGING PAYLOAD\n{"payload": "special"}'
+                    ),
+                    make_entry(
+                        5, request_id=RID2, log_type="RESPONSE", status=200, message='LOGGING RESPONSE\n{"ok": true}'
+                    ),
+                ]
+            )
+        )
 
     def test_request_search_finds_text_in_request_body(self):
         self.filter.set_request_search("orderId")
@@ -219,12 +251,16 @@ class RequestResponseSearchTests(unittest.TestCase):
 
 class OnlyWithRequestIdTests(unittest.TestCase):
     def setUp(self):
-        self.filter = LogFilter(build_indexer([
-            make_entry(1, request_id=RID1, log_type="REQUEST"),
-            make_entry(2),
-            make_entry(3, request_id=RID1, log_type="RESPONSE"),
-            make_entry(4, level="ERROR"),
-        ]))
+        self.filter = LogFilter(
+            build_indexer(
+                [
+                    make_entry(1, request_id=RID1, log_type="REQUEST"),
+                    make_entry(2),
+                    make_entry(3, request_id=RID1, log_type="RESPONSE"),
+                    make_entry(4, level="ERROR"),
+                ]
+            )
+        )
 
     def test_off_by_default(self):
         self.assertFalse(self.filter.only_with_request_id)
@@ -247,12 +283,14 @@ class OnlyWithRequestIdTests(unittest.TestCase):
 
 class UserIdFilterTests(unittest.TestCase):
     def test_returns_every_entry_of_the_requests_of_matching_users(self):
-        indexer = build_indexer([
-            make_entry(1, request_id=RID1, log_type="REQUEST", user_id="42"),
-            make_entry(2, request_id=RID1, message="no user id on this line"),
-            make_entry(3, request_id=RID2, log_type="REQUEST", user_id="7"),
-            make_entry(4, user_id="42"),  # có user_id nhưng không thuộc request nào
-        ])
+        indexer = build_indexer(
+            [
+                make_entry(1, request_id=RID1, log_type="REQUEST", user_id="42"),
+                make_entry(2, request_id=RID1, message="no user id on this line"),
+                make_entry(3, request_id=RID2, log_type="REQUEST", user_id="7"),
+                make_entry(4, user_id="42"),  # có user_id nhưng không thuộc request nào
+            ]
+        )
         log_filter = LogFilter(indexer)
 
         log_filter.set_user_id_filter("42")
@@ -265,12 +303,23 @@ class UserIdFilterTests(unittest.TestCase):
 
 class ResponseSearchWhitespaceTests(unittest.TestCase):
     def setUp(self):
-        self.filter = LogFilter(build_indexer([
-            make_entry(1, request_id=RID1, log_type="REQUEST", message="LOGGING REQUEST"),
-            make_entry(2, request_id=RID1, log_type="RESPONSE", status=200,
-                       message='LOGGING RESPONSE\n{"examinationLotId":   62234,\n "Name": "Foo"}'),
-            make_entry(3, request_id=RID2, log_type="REQUEST", message='{"examinationLotId": 62234}'),  # không có response
-        ]))
+        self.filter = LogFilter(
+            build_indexer(
+                [
+                    make_entry(1, request_id=RID1, log_type="REQUEST", message="LOGGING REQUEST"),
+                    make_entry(
+                        2,
+                        request_id=RID1,
+                        log_type="RESPONSE",
+                        status=200,
+                        message='LOGGING RESPONSE\n{"examinationLotId":   62234,\n "Name": "Foo"}',
+                    ),
+                    make_entry(
+                        3, request_id=RID2, log_type="REQUEST", message='{"examinationLotId": 62234}'
+                    ),  # không có response
+                ]
+            )
+        )
 
     def search(self, text):
         self.filter.set_response_search(text)
@@ -316,15 +365,19 @@ class SnapshotAndCancelTests(unittest.TestCase):
 
     def test_snapshot_gives_the_same_results(self):
         self.filter.set_levels(["ERROR"])
-        self.assertEqual(line_numbers(self.filter.snapshot().apply_filters()), line_numbers(self.filter.apply_filters()))
+        self.assertEqual(
+            line_numbers(self.filter.snapshot().apply_filters()), line_numbers(self.filter.apply_filters())
+        )
 
     def test_cancelled_filter_raises(self):
         event = threading.Event()
         event.set()
-        for setup in (lambda f: None,
-                      lambda f: f.set_response_search("x"),
-                      lambda f: f.set_request_search("x"),
-                      lambda f: f.set_user_id_filter("1")):
+        for setup in (
+            lambda f: None,
+            lambda f: f.set_response_search("x"),
+            lambda f: f.set_request_search("x"),
+            lambda f: f.set_user_id_filter("1"),
+        ):
             log_filter = LogFilter(self.indexer)
             setup(log_filter)
             with self.assertRaises(OperationCancelled):

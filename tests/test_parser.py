@@ -1,6 +1,7 @@
 """
 Test cho core/log_parser.py
 """
+
 import json
 import os
 import tempfile
@@ -29,23 +30,32 @@ class ContinuationLineTests(unittest.TestCase):
     )
 
     def test_stack_trace_is_merged_into_error_entry(self):
-        text = (log_line("10:00:00.300", "ERROR", "Unexpected failure") + "\n" + self.STACK_TRACE + "\n")
+        text = log_line("10:00:00.300", "ERROR", "Unexpected failure") + "\n" + self.STACK_TRACE + "\n"
         entries = parse(text)
 
         self.assertEqual(len(entries), 1)
         entry = entries[0]
         self.assertEqual(entry.level, "ERROR")
         self.assertTrue(entry.message.startswith("Unexpected failure\n"))
-        for fragment in ("NullPointerException", "OrderService.java:10", "Caused by: java.io.IOException", "... 3 more"):
+        for fragment in (
+            "NullPointerException",
+            "OrderService.java:10",
+            "Caused by: java.io.IOException",
+            "... 3 more",
+        ):
             self.assertIn(fragment, entry.message)
             self.assertIn(fragment, entry.raw_line)
 
     def test_entries_after_stack_trace_are_parsed_with_correct_line_numbers(self):
         text = (
-            log_line("10:00:00.100", "INFO", "before") + "\n"
-            + log_line("10:00:00.300", "ERROR", "failure") + "\n"
-            + self.STACK_TRACE + "\n"
-            + log_line("10:00:00.500", "INFO", "after") + "\n"
+            log_line("10:00:00.100", "INFO", "before")
+            + "\n"
+            + log_line("10:00:00.300", "ERROR", "failure")
+            + "\n"
+            + self.STACK_TRACE
+            + "\n"
+            + log_line("10:00:00.500", "INFO", "after")
+            + "\n"
         )
         entries = parse(text)
 
@@ -61,8 +71,7 @@ class ContinuationLineTests(unittest.TestCase):
             "\n"
             "second\n"
             "\n"
-            "\n"
-            + log_line("10:00:00.200", "INFO", "next") + "\n"
+            "\n" + log_line("10:00:00.200", "INFO", "next") + "\n"
         )
         entries = parse(text)
 
@@ -70,14 +79,20 @@ class ContinuationLineTests(unittest.TestCase):
         self.assertEqual(entries[1].message, "next")
 
     def test_stack_trace_words_are_searchable_by_keyword_index(self):
-        text = (log_line("10:00:00.300", "ERROR", "Unexpected failure") + "\n" + self.STACK_TRACE + "\n")
+        text = log_line("10:00:00.300", "ERROR", "Unexpected failure") + "\n" + self.STACK_TRACE + "\n"
         indexer = build_indexer(parse(text))
 
         self.assertEqual(indexer.get_entries_by_keyword("NullPointerException"), {0})
 
     def test_crlf_line_endings(self):
-        text = (log_line("10:00:00.300", "ERROR", "failure") + "\n" + self.STACK_TRACE + "\n"
-                + log_line("10:00:00.500", "INFO", "after") + "\n")
+        text = (
+            log_line("10:00:00.300", "ERROR", "failure")
+            + "\n"
+            + self.STACK_TRACE
+            + "\n"
+            + log_line("10:00:00.500", "INFO", "after")
+            + "\n"
+        )
         entries = parse(text, newline="\r\n")
 
         self.assertEqual(len(entries), 2)
@@ -98,15 +113,26 @@ class RequestBlockTests(unittest.TestCase):
 
     def test_request_and_response_blocks_still_parsed(self):
         text = (
-            log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
-                     cls="j.e.api.LoggingFilter") + "\n"
+            log_line(
+                "10:00:00.100",
+                "INFO",
+                f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42",
+                cls="j.e.api.LoggingFilter",
+            )
+            + "\n"
             "[METHOD]: POST\n"
             "[PATH]: /api/orders\n"
             "[BODY REQUEST]:\n"
             '{"orderId": 777}\n'
-            + log_line("10:00:00.250", "INFO", "processing order") + "\n"
-            + log_line("10:00:00.400", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 500",
-                       cls="j.e.api.LoggingFilter") + "\n"
+            + log_line("10:00:00.250", "INFO", "processing order")
+            + "\n"
+            + log_line(
+                "10:00:00.400",
+                "INFO",
+                f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 500",
+                cls="j.e.api.LoggingFilter",
+            )
+            + "\n"
             "[BODY RESPONSE]:\n"
             '{"error": "failed"}\n'
         )
@@ -114,8 +140,9 @@ class RequestBlockTests(unittest.TestCase):
 
         self.assertEqual([e.log_type for e in entries], ["REQUEST", "OTHER", "RESPONSE"])
         request, other, response = entries
-        self.assertEqual((request.request_id, request.method, request.path, request.user_id),
-                         (RID, "POST", "/api/orders", "42"))
+        self.assertEqual(
+            (request.request_id, request.method, request.path, request.user_id), (RID, "POST", "/api/orders", "42")
+        )
         self.assertIn('{"orderId": 777}', request.raw_line)
         self.assertNotIn("orderId", other.message)
         self.assertEqual((response.request_id, response.status), (RID, 500))
@@ -130,27 +157,35 @@ class ErrorPropagationTests(unittest.TestCase):
 
 
 class BlockBoundaryTests(unittest.TestCase):
-    """Các trường hợp biên của block REQUEST/PAYLOAD/RESPONSE (kỳ vọng được lấy từ hành vi của parser trước khi viết lại)"""
+    """Các trường hợp biên của block REQUEST/PAYLOAD/RESPONSE (kỳ vọng lấy từ hành vi của parser trước khi viết lại)"""
 
     def test_header_on_the_next_line_when_message_is_empty(self):
-        text = (log_line("10:00:00.100", "INFO", "", cls="j.e.api.LoggingFilter") + "\n"
-                f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42\n"
-                "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
-                '{"a": 1}\n'
-                + log_line("10:00:01.000", "INFO", "next") + "\n")
+        text = (
+            log_line("10:00:00.100", "INFO", "", cls="j.e.api.LoggingFilter") + "\n"
+            f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42\n"
+            "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n"
+            '{"a": 1}\n' + log_line("10:00:01.000", "INFO", "next") + "\n"
+        )
         entries = parse(text)
 
         self.assertEqual([e.log_type for e in entries], ["REQUEST", "OTHER"])
         request = entries[0]
-        self.assertEqual((request.request_id, request.user_id, request.method, request.path),
-                         (RID, "42", "POST", "/api/x"))
+        self.assertEqual(
+            (request.request_id, request.user_id, request.method, request.path), (RID, "42", "POST", "/api/x")
+        )
         self.assertIn('{"a": 1}', request.raw_line)
         self.assertEqual(entries[1].line_number, 7)
 
     def test_block_is_limited_to_the_first_50_lines_after_the_header(self):
         body = "\n".join(f"line{i}" for i in range(70))
-        text = (log_line("10:00:00.100", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200") + "\n"
-                + body + "\n" + log_line("10:00:01.000", "INFO", "next") + "\n")
+        text = (
+            log_line("10:00:00.100", "INFO", f"LOGGING RESPONSE [REQUEST-ID]: {RID} [STATUS]: 200")
+            + "\n"
+            + body
+            + "\n"
+            + log_line("10:00:01.000", "INFO", "next")
+            + "\n"
+        )
         entries = parse(text)
 
         self.assertEqual([e.log_type for e in entries], ["RESPONSE", "OTHER"])
@@ -160,9 +195,10 @@ class BlockBoundaryTests(unittest.TestCase):
         self.assertEqual(entries[1].line_number, 72)
 
     def test_block_ends_at_blank_line_followed_by_a_new_entry(self):
-        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
-                "[METHOD]: GET\n[PATH]: /p\n[BODY]:\n\n"
-                + log_line("10:00:01.000", "INFO", "next") + "\n")
+        text = (
+            log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+            "[METHOD]: GET\n[PATH]: /p\n[BODY]:\n\n" + log_line("10:00:01.000", "INFO", "next") + "\n"
+        )
         entries = parse(text)
 
         self.assertEqual([e.log_type for e in entries], ["REQUEST", "OTHER"])
@@ -170,21 +206,28 @@ class BlockBoundaryTests(unittest.TestCase):
         self.assertEqual(entries[1].message, "next")
 
     def test_block_header_without_timestamp_ends_the_current_block(self):
-        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
-                "[METHOD]: GET\n"
-                "LOGGING RESPONSE [REQUEST-ID]: x [STATUS]: 200\n"
-                "body\n")
+        text = (
+            log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+            "[METHOD]: GET\n"
+            "LOGGING RESPONSE [REQUEST-ID]: x [STATUS]: 200\n"
+            "body\n"
+        )
         entries = parse(text)
 
         self.assertEqual(len(entries), 1)
         self.assertNotIn("LOGGING RESPONSE", entries[0].message)
 
     def test_block_lines_keep_their_text_and_order(self):
-        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
-                "[METHOD]: GET\n[PATH]: /p\n[BODY REQUEST]:\n{\"k\": 1}\n")
+        text = (
+            log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n"
+            '[METHOD]: GET\n[PATH]: /p\n[BODY REQUEST]:\n{"k": 1}\n'
+        )
         message = parse(text)[0].message
 
-        positions = [message.index(part) for part in ("LOGGING REQUEST", "[METHOD]: GET", "[PATH]: /p", "[BODY REQUEST]:", '{"k": 1}')]
+        positions = [
+            message.index(part)
+            for part in ("LOGGING REQUEST", "[METHOD]: GET", "[PATH]: /p", "[BODY REQUEST]:", '{"k": 1}')
+        ]
         self.assertEqual(positions, sorted(positions))
 
 
@@ -218,7 +261,7 @@ class StreamingAndMemoryTests(unittest.TestCase):
             self.assertIs(getattr(first, attribute), getattr(second, attribute), attribute)
 
     def test_block_message_and_raw_line_are_the_same_object(self):
-        text = (log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n[METHOD]: GET\n")
+        text = log_line("10:00:00.100", "INFO", f"LOGGING REQUEST [REQUEST-ID]: {RID}") + "\n[METHOD]: GET\n"
         entry = parse(text)[0]
 
         self.assertIs(entry.message, entry.raw_line)
@@ -230,7 +273,9 @@ class StreamingAndMemoryTests(unittest.TestCase):
             size = os.path.getsize(path)
 
             reports = []
-            count = sum(1 for _ in parse_log_file(path, progress_callback=lambda read, total: reports.append((read, total))))
+            count = sum(
+                1 for _ in parse_log_file(path, progress_callback=lambda read, total: reports.append((read, total)))
+            )
             self.assertEqual(count, 50000)
             self.assertGreaterEqual(len(reports), 3)
             self.assertTrue(all(total == size for _, total in reports))
@@ -251,14 +296,17 @@ class BlockTextFormatTests(unittest.TestCase):
     REQUEST_HEADER = f"LOGGING REQUEST [REQUEST-ID]: {RID} [USER-ID]: 42"
 
     def request_block(self, body_lines):
-        return (log_line("10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter") + "\n"
-                "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n" + "".join(line + "\n" for line in body_lines))
+        return log_line(
+            "10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter"
+        ) + "\n" "[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n" + "".join(line + "\n" for line in body_lines)
 
     def test_lines_are_joined_without_blank_lines_in_between(self):
         entry = parse(self.request_block(['{"a": 1}']))[0]
 
-        expected = (log_line("10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter")
-                    + '\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n{"a": 1}')
+        expected = (
+            log_line("10:00:00.100", "INFO", self.REQUEST_HEADER, cls="j.e.api.LoggingFilter")
+            + '\n[METHOD]: POST\n[PATH]: /api/x\n[BODY REQUEST]:\n{"a": 1}'
+        )
         self.assertEqual(entry.message, expected)
         self.assertEqual(entry.raw_line, expected)
 

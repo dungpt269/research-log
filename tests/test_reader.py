@@ -1,6 +1,7 @@
 """
 Test cho core/log_reader.py
 """
+
 import os
 import tempfile
 import threading
@@ -16,8 +17,11 @@ class LogReaderTests(unittest.TestCase):
         self.dir = self._tmp.name
         self.addCleanup(self._tmp.cleanup)
 
-        self.good = write_file(self.dir, "good.log", log_line("10:00:00.000", "INFO", "hello") + "\n"
-                               + log_line("10:00:01.000", "ERROR", "boom") + "\n")
+        self.good = write_file(
+            self.dir,
+            "good.log",
+            log_line("10:00:00.000", "INFO", "hello") + "\n" + log_line("10:00:01.000", "ERROR", "boom") + "\n",
+        )
         self.missing = os.path.join(self.dir, "missing.log")
 
         self.reader = LogReader()
@@ -60,6 +64,7 @@ class LogReaderTests(unittest.TestCase):
     def test_complete_callback_is_called_when_building_indexes_fails(self):
         def broken_build():
             raise RuntimeError("index exploded")
+
         self.reader.indexer.build_indexes = broken_build
 
         self.load([self.good])
@@ -83,8 +88,11 @@ class LogReaderTests(unittest.TestCase):
             first_progress.set()
             release.wait(timeout=10)
 
-        self.reader.load_files([self.good], progress_callback=blocking_progress,
-                               complete_callback=lambda total: self.complete_calls.append(total))
+        self.reader.load_files(
+            [self.good],
+            progress_callback=blocking_progress,
+            complete_callback=lambda total: self.complete_calls.append(total),
+        )
         first_thread = self.reader._thread
         try:
             self.assertTrue(self.reader.is_loading)
@@ -111,9 +119,11 @@ class LogReaderProgressTests(unittest.TestCase):
     def run_reader(self, paths, reader=None, progress=None):
         reader = reader or LogReader()
         progress_values, completes = [], []
-        reader.load_files(paths,
-                          progress_callback=progress or (lambda value, message: progress_values.append(value)),
-                          complete_callback=lambda total: completes.append(total))
+        reader.load_files(
+            paths,
+            progress_callback=progress or (lambda value, message: progress_values.append(value)),
+            complete_callback=lambda total: completes.append(total),
+        )
         reader._thread.join(timeout=30)
         self.assertFalse(reader._thread.is_alive())
         return reader, progress_values, completes
