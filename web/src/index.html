@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log Lens</title>
+<style>
+/*__CSS__*/
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">◎</span> Log Lens</div>
+  <div class="actions">
+    <div class="btn-group">
+      <button id="btn-open-dir" class="btn primary" title="Chọn thư mục log (Edge/Chrome)">Mở thư mục</button>
+      <button id="btn-recent" class="btn primary caret" title="Mở lại thư mục gần đây">▾</button>
+      <div id="recent-menu" class="menu" hidden></div>
+    </div>
+    <button id="btn-add-dir" class="btn" hidden title="Thêm một thư mục log khác (vd. service-batch cạnh service-api), gộp theo thời gian">＋ Thư mục</button>
+    <button id="btn-open-files" class="btn" title="Chọn một hoặc nhiều file .log / .gz">Mở file</button>
+    <button id="btn-reload" class="btn" disabled title="Đọc lại các file từ ổ đĩa">Tải lại</button>
+    <label class="toggle" title="Tự đọc thêm khi file log mới nhất thay đổi (chỉ khi mở bằng thư mục)">
+      <input type="checkbox" id="tail"><span>Theo dõi</span>
+    </label>
+    <input type="file" id="file-input" multiple hidden>
+  </div>
+  <div id="dataset" class="dataset"></div>
+  <div id="range-chip" class="range-chip" hidden></div>
+  <div class="spacer"></div>
+  <button id="btn-theme" class="btn icon" title="Đổi giao diện sáng/tối">◐</button>
+  <button id="btn-report" class="btn" disabled title="Báo cáo Markdown theo ngày hoặc khoảng thời gian đang chọn">Báo cáo</button>
+  <div class="btn-group">
+    <button id="btn-saved" class="btn icon" title="Bộ lọc đã lưu (trạng thái lọc cũng nằm trên URL, copy link để mở lại)">★</button>
+    <div id="saved-menu" class="menu right" hidden>
+      <div class="saved-add"><input id="saved-name" type="text" placeholder="Tên bộ lọc…"><button id="saved-save" class="btn tiny primary">Lưu bộ lọc hiện tại</button></div>
+      <div id="saved-list"></div>
+      <div class="saved-foot"><button id="saved-link" class="btn tiny">⧉ Copy link trạng thái lọc</button></div>
+    </div>
+  </div>
+  <button id="btn-settings" class="btn icon" title="Cài đặt: editor, quy tắc nhiễu, mẫu job">⚙</button>
+  <button id="btn-help" class="btn icon" title="Phím tắt">?</button>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="overview" class="active">Tổng quan <kbd>1</kbd></button>
+  <button data-tab="logs">Logs <kbd>2</kbd></button>
+  <button data-tab="requests">Requests <kbd>3</kbd></button>
+  <button data-tab="errors">Lỗi &amp; cảnh báo <kbd>4</kbd></button>
+  <button data-tab="apis">API <kbd>5</kbd></button>
+  <button data-tab="batch" hidden title="Lần chạy job / bước xử lý (cặp START–END trong log)">Batch <kbd>6</kbd></button>
+</nav>
+
+<main id="main">
+  <section id="empty" class="empty">
+    <div class="drop-card">
+      <div class="drop-icon">⇣</div>
+      <h1>Kéo thả file hoặc thư mục log vào đây</h1>
+      <p>Hỗ trợ log Spring Boot <code>.log</code> và file nén <code>.gz</code>. Dữ liệu chỉ được đọc trên máy này, không gửi đi đâu.</p>
+      <div class="drop-actions">
+        <button class="btn primary big" data-action="open-dir">Mở thư mục log</button>
+        <button class="btn big" data-action="open-files">Chọn file</button>
+      </div>
+      <div id="recent-list" class="recent-list"></div>
+    </div>
+  </section>
+
+  <section id="view-overview" class="view" hidden>
+    <div class="kpis" id="kpis"></div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Số dòng log theo thời gian</h2>
+        <span class="hint">Kéo trên biểu đồ để chọn khoảng thời gian, áp dụng cho mọi tab</span>
+      </div>
+      <div id="ov-hist" class="chart"></div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Vòng đời ứng dụng</h2><span class="hint">restart, khởi động lỗi, khởi động xong</span></div>
+        <div id="ov-life" class="list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Lỗi nổi bật</h2><a href="#errors" class="more">Xem tất cả →</a></div>
+        <div id="ov-errors" class="list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>API chậm nhất (p95)</h2><a href="#apis" class="more">Xem tất cả →</a></div>
+        <div id="ov-slow" class="list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Thiếu message i18n</h2><a class="more" data-open="i18n">Báo cáo →</a></div>
+        <div id="ov-i18n" class="list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Class ghi nhiều log nhất</h2><span class="hint">ứng viên cho bộ lọc nhiễu</span></div>
+        <div id="ov-classes" class="list"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>File đã nạp</h2><span id="ov-timing" class="hint"></span></div>
+      <div id="ov-files"></div>
+    </div>
+  </section>
+
+  <section id="view-logs" class="view split-v" hidden>
+    <div class="filterbar">
+      <div class="levels" id="lg-levels"></div>
+      <div class="src-chips" id="lg-sources" hidden title="Bấm để ẩn/hiện một nguồn"></div>
+      <div class="search">
+        <input id="lg-text" type="search" placeholder="Tìm trong log…  ( / )" autocomplete="off">
+        <button id="lg-regex" class="btn tiny toggle-btn" title="Tìm bằng regex">.*</button>
+      </div>
+      <input id="lg-cls" type="search" class="w160" placeholder="Class" title="Chuỗi con, hoặc /regex/">
+      <input id="lg-thread" type="search" class="w140" placeholder="Thread" title="Chuỗi con, hoặc /regex/">
+      <input id="lg-req" type="search" class="w140" placeholder="REQUEST-ID">
+      <label class="toggle"><input type="checkbox" id="lg-noise" checked><span>Ẩn nhiễu</span></label>
+      <button id="lg-noise-edit" class="btn tiny" title="Sửa quy tắc nhiễu">⚙</button>
+      <label class="toggle"><input type="checkbox" id="lg-onlyreq"><span>Chỉ dòng thuộc request</span></label>
+      <div class="spacer"></div>
+      <span id="lg-group" class="chip" hidden></span>
+      <span id="lg-count" class="count"></span>
+      <button id="lg-export" class="btn tiny" title="Xuất các dòng đang lọc ra file .log">Xuất</button>
+    </div>
+    <div id="lg-banner" class="banner" hidden></div>
+    <div id="lg-hist" class="strip"></div>
+    <div id="lg-table" class="vtable"></div>
+    <div id="lg-detail" class="detail bottom" hidden></div>
+  </section>
+
+  <section id="view-requests" class="view split-h" hidden>
+    <div class="pane-main">
+      <div class="filterbar">
+        <div class="search">
+          <input id="rq-text" type="search" placeholder="Tìm REQUEST-ID, path, body request/response…  ( / )" autocomplete="off">
+        </div>
+        <select id="rq-method"><option value="">Mọi method</option></select>
+        <select id="rq-status">
+          <option value="">Mọi status</option>
+          <option value="bad">Có vấn đề (≥400 hoặc có ERROR)</option>
+          <option value="2xx">2xx</option>
+          <option value="4xx">4xx</option>
+          <option value="5xx">5xx</option>
+          <option value="err">Có dòng ERROR</option>
+          <option value="noresp">Không có response</option>
+        </select>
+        <input id="rq-path" type="search" class="w160" placeholder="Path">
+        <input id="rq-user" type="search" class="w100" placeholder="User ID" list="rq-users" title="Nhập User ID để xem dòng thời gian của user">
+        <datalist id="rq-users"></datalist>
+        <input id="rq-dur" type="number" class="w100" placeholder="≥ ms" min="0" step="100">
+        <div class="spacer"></div>
+        <span id="rq-api" class="chip" hidden></span>
+        <span id="rq-count" class="count"></span>
+        <button id="rq-export" class="btn tiny">Xuất CSV</button>
+        <button id="rq-export-md" class="btn tiny">Xuất MD</button>
+      </div>
+      <div id="rq-user-card" class="user-card" hidden></div>
+      <div id="rq-table" class="vtable"></div>
+    </div>
+    <div id="rq-detail" class="detail side" hidden></div>
+  </section>
+
+  <section id="view-errors" class="view split-h" hidden>
+    <div class="pane-main">
+      <div class="filterbar">
+        <div class="seg" id="er-level">
+          <button data-v="4" class="active">ERROR</button>
+          <button data-v="3">WARN</button>
+          <button data-v="">Tất cả</button>
+        </div>
+        <div class="search"><input id="er-text" type="search" placeholder="Tìm theo class, message…  ( / )"></div>
+        <label class="field-inline" title="Nhóm xuất hiện lần đầu sau lần khởi động này được gắn nhãn MỚI">So với lần khởi động
+          <select id="er-since"></select></label>
+        <label class="toggle"><input type="checkbox" id="er-new"><span>Chỉ lỗi mới</span></label>
+        <div class="spacer"></div>
+        <span id="er-count" class="count"></span>
+        <button id="er-i18n" class="btn tiny" title="Các key message i18n bị thiếu (Can not found message with code …)">Báo cáo i18n</button>
+        <button id="er-export" class="btn tiny">Xuất CSV</button>
+        <button id="er-export-md" class="btn tiny">Xuất MD</button>
+      </div>
+      <div id="er-table" class="vtable"></div>
+    </div>
+    <div id="er-detail" class="detail side" hidden></div>
+  </section>
+
+  <section id="view-apis" class="view" hidden>
+    <div class="filterbar">
+      <div class="search"><input id="ap-text" type="search" placeholder="Lọc theo path…  ( / )"></div>
+      <label class="toggle"><input type="checkbox" id="ap-bad"><span>Chỉ API có lỗi</span></label>
+      <div class="spacer"></div>
+      <span id="ap-count" class="count"></span>
+      <button id="ap-export" class="btn tiny">Xuất CSV</button>
+      <button id="ap-export-md" class="btn tiny">Xuất MD</button>
+    </div>
+    <div id="ap-table" class="vtable"></div>
+  </section>
+  <section id="view-batch" class="view split-h" hidden>
+    <div class="pane-main">
+      <div class="filterbar">
+        <div class="search"><input id="bt-text" type="search" placeholder="Lọc theo job, key, class, thread…  ( / )"></div>
+        <select id="bt-status">
+          <option value="">Mọi trạng thái</option>
+          <option value="bad">Có vấn đề (lỗi hoặc chưa kết thúc)</option>
+          <option value="error">Có dòng ERROR</option>
+          <option value="open">Chưa kết thúc</option>
+          <option value="ok">OK</option>
+        </select>
+        <label class="toggle" title="Cặp START/END của LogUtil trong request API (DREAM - &lt;request id&gt;)"><input type="checkbox" id="bt-steps"><span>Gồm bước trong request</span></label>
+        <div class="spacer"></div>
+        <span id="bt-job" class="chip" hidden></span>
+        <span id="bt-count" class="count"></span>
+        <button id="bt-export" class="btn tiny">Xuất CSV</button>
+      </div>
+      <div class="sub-head">Theo job <span class="hint">bấm một job để chỉ xem các lần chạy của nó</span></div>
+      <div id="bt-jobs" class="vtable jobs"></div>
+      <div class="sub-head">Các lần chạy</div>
+      <div id="bt-table" class="vtable"></div>
+    </div>
+    <div id="bt-detail" class="detail side" hidden></div>
+  </section>
+</main>
+
+<div id="drop-overlay" class="drop-overlay" hidden><div>Thả để mở log</div></div>
+<div id="progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
+<div id="toast" class="toast" hidden></div>
+<div id="tooltip" class="tooltip" hidden></div>
+
+<dialog id="dlg-settings" class="dialog wide">
+  <form method="dialog">
+    <h2>Cài đặt</h2>
+    <div class="set-tabs seg" id="set-tabs">
+      <button type="button" data-p="code" class="active">Mở code</button>
+      <button type="button" data-p="noise">Quy tắc nhiễu</button>
+      <button type="button" data-p="spans">Job / bước xử lý</button>
+    </div>
+    <div class="set-pane" data-p="code">
+      <label class="field">Editor
+        <select id="set-editor">
+          <option value="idea">IntelliJ IDEA (idea://)</option>
+          <option value="vscode">VS Code (vscode://)</option>
+        </select>
+      </label>
+      <p class="hint">Ánh xạ package → thư mục mã nguồn, mỗi dòng <code>package = đường dẫn</code>. Frame stack trace thuộc
+        package này có link ↗ mở thẳng file tại dòng lỗi.</p>
+      <textarea id="set-roots" spellcheck="false" rows="5"></textarea>
+    </div>
+    <div class="set-pane" data-p="noise" hidden>
+      <p class="hint">Mỗi dòng một quy tắc: <code>class :: regex message</code>. Phần class là chuỗi con (hoặc <code>/regex/</code>);
+        bỏ <code>:: …</code> để ẩn mọi dòng của class. Dòng bắt đầu bằng <code>#</code> là ghi chú.</p>
+      <textarea id="noise-rules" spellcheck="false" rows="12"></textarea>
+    </div>
+    <div class="set-pane" data-p="spans" hidden>
+      <p class="hint">Mẫu nhận diện cặp bắt đầu / kết thúc (lần chạy batch, bước xử lý trong request). Mỗi dòng:
+        <code>regex START &nbsp;=&gt;&nbsp; regex END</code>. Các nhóm <code>(…)</code> của START phải khớp với END
+        (cùng thread). Nhóm 1 = nhóm job, nhóm 2 = key, nhóm 3 = function (nếu có).</p>
+      <textarea id="set-spans" spellcheck="false" rows="6"></textarea>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="set-reset">Khôi phục mặc định (mục đang xem)</button>
+      <div class="spacer"></div>
+      <button value="cancel" class="btn">Hủy</button>
+      <button value="ok" class="btn primary">Lưu</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-i18n" class="dialog wide">
+  <form method="dialog">
+    <h2>Thiếu message i18n</h2>
+    <p class="hint">Dòng <code>Can not found message with code …</code> của ExceptionInterceptor, gom theo key, kèm mã lỗi trong
+      <code>BasicException(errors=[…])</code> ngay trước đó và API của request. Theo khoảng thời gian đang chọn (nếu có).</p>
+    <div id="i18n-body" class="dlg-scroll"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="i18n-csv">Xuất CSV</button>
+      <button type="button" class="btn" id="i18n-md">Xuất MD</button>
+      <div class="spacer"></div>
+      <button class="btn primary">Đóng</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-report" class="dialog wide">
+  <form method="dialog">
+    <h2>Báo cáo</h2>
+    <label class="field">Khoảng thời gian <select id="rep-range"></select></label>
+    <pre id="rep-preview" class="code dlg-scroll"></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn primary" id="rep-copy">⧉ Copy Markdown</button>
+      <button type="button" class="btn" id="rep-download">Tải .md</button>
+      <div class="spacer"></div>
+      <button class="btn">Đóng</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-help" class="dialog">
+  <form method="dialog">
+    <h2>Phím tắt</h2>
+    <table class="keys">
+      <tr><td><kbd>1</kbd>…<kbd>6</kbd></td><td>Chuyển tab</td></tr>
+      <tr><td><kbd>/</kbd></td><td>Tìm kiếm trong tab hiện tại</td></tr>
+      <tr><td><kbd>j</kbd> <kbd>k</kbd> / <kbd>↓</kbd> <kbd>↑</kbd></td><td>Dòng sau / trước</td></tr>
+      <tr><td><kbd>n</kbd> <kbd>N</kbd></td><td>Lỗi (ERROR) kế tiếp / trước (tab Logs)</td></tr>
+      <tr><td><kbd>w</kbd> <kbd>W</kbd></td><td>Cảnh báo hoặc lỗi kế tiếp / trước (tab Logs)</td></tr>
+      <tr><td><kbd>c</kbd></td><td>Xem ngữ cảnh ±50 dòng quanh dòng đang chọn</td></tr>
+      <tr><td><kbd>b</kbd></td><td>Bật/tắt Beautify (định dạng JSON trong panel chi tiết)</td></tr>
+      <tr><td><kbd>g</kbd> <kbd>G</kbd></td><td>Về đầu / cuối danh sách</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Đóng chi tiết, thoát ngữ cảnh</td></tr>
+    </table>
+    <div class="dialog-actions"><div class="spacer"></div><button class="btn primary">Đóng</button></div>
+  </form>
+</dialog>
+
+<script type="text/plain" id="worker-src">
+/*__WORKER__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

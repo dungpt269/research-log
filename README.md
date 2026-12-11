@@ -3,6 +3,9 @@
 Ứng dụng desktop Windows để nghiên cứu và phân tích log Spring Boot: đọc nhiều file log lớn, gom các dòng log theo
 `REQUEST-ID`, lọc/tìm kiếm nhiều tiêu chí, xem request/response và xuất kết quả.
 
+> Có thêm phiên bản chạy trong trình duyệt (đọc được `.gz`, có màn phân tích lỗi/API/restart, ít RAM hơn): xem
+> [web/README.md](web/README.md).
+
 ## Tính Năng
 
 - **Đọc nhiều file log lớn** (~50MB mỗi file) trong background thread, thanh tiến độ theo dung lượng đã đọc
