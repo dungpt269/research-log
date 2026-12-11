@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Môi trường ảo
+.venv/
+venv/
+env/
+
+# Kết quả build PyInstaller (xem build_exe.bat)
+build/
+dist/
+
+# Test / công cụ phân tích
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# File log: ứng dụng này dùng để đọc log thật, có thể chứa dữ liệu nhạy cảm (user id, request/response body)
+*.log
+
+# IDE / hệ điều hành
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Log Lens: path of idea64.exe written by web/tools/register-idea-protocol.ps1 on each machine
+web/tools/idea-path.txt
